@@ -177,8 +177,11 @@ func run(args []string) error {
 	if len(args) >= 1 && args[0] == "todo" {
 		return runTodo(args[1:], os.Stdin, os.Stdout)
 	}
+	if len(args) >= 1 && args[0] == "mcp" {
+		return runMCP(args[1:], os.Stdin, os.Stdout)
+	}
 	if len(args) < 2 || args[0] != "thread" {
-		return errors.New("usage: adesk thread new|list|read|send|resolve|wait ...  or  adesk todo list|start|done|note|add ...  or  adesk project list")
+		return errors.New("usage: adesk thread new|list|read|send|resolve|wait ...  or  adesk todo list|start|done|note|add ...  or  adesk mcp [--chat KEY]  or  adesk project list")
 	}
 	rest := args[2:]
 	switch args[1] {

@@ -8,6 +8,7 @@
 //	adesk thread wait [--timeout SECONDS]
 //	adesk project list
 //	adesk todo list|start|done|note|reopen|add ...   (this chat's requests; see todo.go)
+//	adesk mcp [--chat KEY]                           (stdio MCP server for requests; see mcp.go)
 //
 // The project comes from --project, or from the current folder.
 package main
