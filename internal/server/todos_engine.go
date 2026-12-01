@@ -51,15 +51,19 @@ func promptsOf(t transcript.Transcript) []todos.Prompt {
 // captureLocked records the new requests in an agent chat's transcript.
 func (e *Engine) captureLocked(key string, t transcript.Transcript) {
 	a := e.agentLocked(key)
-	if a == nil || e.requests == nil || t.Size == 0 || t.Size == e.requests.sizes[key] {
+	if a == nil || e.requests == nil || t.Size == 0 {
 		return
 	}
-	info := todos.Info{Key: a.ArchiveKey(), Block: a.BlockID, Agent: a.Agent, Cwd: a.Cwd, Title: e.chatTitleLocked(*a, key, t)}
+	chat := a.ArchiveKey()
+	if t.Size == e.requests.sizes[chat] {
+		return
+	}
+	info := todos.Info{Key: chat, Block: a.BlockID, Agent: a.Agent, Cwd: a.Cwd, Title: e.chatTitleLocked(*a, key, t)}
 	if _, err := e.requests.tracker.Capture(info, promptsOf(t), time.Now()); err != nil {
 		e.agentErr = "Recording requests: " + err.Error()
 		return // the size stays unrecorded, so the next change tries again
 	}
-	e.requests.sizes[key] = t.Size
+	e.requests.sizes[chat] = t.Size
 }
 
 // chatTitleLocked names an agent chat as the sidebar does.

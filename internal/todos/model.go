@@ -142,43 +142,81 @@ func (c Chat) Unfinished() []Item {
 	return out
 }
 
-// unexplained are unfinished requests the agent has said nothing about: a
-// note (adesk todo note, or --note on start) explains one.
+// unexplained are unfinished requests the agent still needs to finish or
+// explain: anything in progress (Doing) always counts, and an Open item
+// counts until the agent adds a waiting note with `adesk todo note`.
 func unexplained(items []Item) []Item {
 	var out []Item
 	for _, it := range items {
-		if (it.Status == Open || it.Status == Doing) && it.Note == "" {
+		if it.Status == Doing || (it.Status == Open && it.Note == "") {
 			out = append(out, it)
 		}
 	}
 	return out
 }
 
-// settled brings each message's status in line with its parts: all done (or
-// dropped) is done, any started is in progress.
+// settled brings each parent's status in line with its children, iterating
+// to fixpoint so grandchildren settle parents and grandparents in one pass.
 func (c Chat) settled() Chat {
 	out := c.clone()
-	parents := c.parents()
-	for i, it := range out.Items {
-		if it.Status == Dropped || !parents[it.ID] {
-			continue
-		}
-		all, started, live := true, false, false
-		for _, ch := range c.Items {
-			if ch.Parent != it.ID || ch.Status == Dropped {
+	parents := out.parents()
+	for pass := 0; pass <= len(out.Items); pass++ {
+		changed := false
+		for i, it := range out.Items {
+			if it.Status == Dropped || !parents[it.ID] {
 				continue
 			}
-			live = true
-			all = all && ch.Status == Done
-			started = started || ch.Status == Doing || ch.Status == Done
+			next := settleParent(it.ID, out.Items)
+			if next != "" && next != out.Items[i].Status {
+				out.Items[i].Status = next
+				changed = true
+			}
 		}
-		switch {
-		case live && all:
-			out.Items[i].Status = Done
-		case started || it.Status == Doing:
-			out.Items[i].Status = Doing
-		case live:
-			out.Items[i].Status = Open
+		if !changed {
+			break
+		}
+	}
+	return out
+}
+
+func settleParent(parentID int, items []Item) string {
+	allDone, started, live := true, false, false
+	for _, ch := range items {
+		if ch.Parent != parentID || ch.Status == Dropped {
+			continue
+		}
+		live = true
+		allDone = allDone && ch.Status == Done
+		started = started || ch.Status == Doing || ch.Status == Done
+	}
+	switch {
+	case !live:
+		return Dropped
+	case allDone:
+		return Done
+	case started:
+		return Doing
+	default:
+		return Open
+	}
+}
+
+// descendants returns the IDs of all items nested under root.
+func (c Chat) descendants(root int) map[int]bool {
+	out := map[int]bool{}
+	for pass := 0; pass <= len(c.Items); pass++ {
+		changed := false
+		for _, it := range c.Items {
+			if it.Parent == 0 || out[it.ID] {
+				continue
+			}
+			if it.Parent == root || out[it.Parent] {
+				out[it.ID] = true
+				changed = true
+			}
+		}
+		if !changed {
+			break
 		}
 	}
 	return out

@@ -2,11 +2,13 @@ package server
 
 import (
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"agentdesk/internal/todos"
+	"agentdesk/internal/transcript"
 )
 
 // todoAgent is adesk's `todo` command: an agent reading and updating its own
@@ -53,75 +55,186 @@ func (s *Server) todoAgent(r *http.Request, q todoRequest) (any, error) {
 	return map[string]any{"item": it}, nil
 }
 
-// transcriptFor checks that path is a Claude Code transcript for session:
-// an absolute, clean path to <session>.jsonl in a folder of projects/.
-func transcriptFor(path, session string) bool {
-	return filepath.IsAbs(path) && filepath.Clean(path) == path && filepath.Base(path) == session+".jsonl" &&
-		filepath.Base(filepath.Dir(filepath.Dir(path))) == "projects"
+func hookAgent(raw string) (string, bool) {
+	if raw == "" {
+		return "claude", true
+	}
+	switch raw {
+	case "claude", transcript.AgyAgent, "grok":
+		return raw, true
+	default:
+		return "", false
+	}
 }
 
-// todoHook answers Claude Code's hooks through agentdesk-hook: context at a
-// session start (after a compaction too) and with each prompt, and the
-// keep-working check when the agent stops. Output is the hook's JSON, or
-// null for nothing to add.
+// transcriptFor checks that path is a valid transcript for agent and session
+// under that agent's standard transcript directory.
+func transcriptFor(agent, path, session string) bool {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || session == "" {
+		return false
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return false
+	}
+	switch agent {
+	case transcript.AgyAgent:
+		base := filepath.Base(path)
+		logsDir := filepath.Join(home, ".gemini", "antigravity-cli", "brain", session, ".system_generated", "logs")
+		return (base == "transcript_full.jsonl" || base == "transcript.jsonl") && filepath.Dir(path) == logsDir
+	case "grok":
+		sessionsDir := filepath.Join(home, ".grok", "sessions")
+		return filepath.Base(path) == "chat_history.jsonl" &&
+			filepath.Base(filepath.Dir(path)) == session &&
+			filepath.Dir(filepath.Dir(filepath.Dir(path))) == sessionsDir
+	default:
+		projectsDir := filepath.Join(home, ".claude", "projects")
+		return filepath.Base(path) == session+".jsonl" && filepath.Dir(filepath.Dir(path)) == projectsDir
+	}
+}
+
+// todoHook answers Claude Code, Antigravity (agy), and Grok hooks through
+// agentdesk-hook: context at session start and with each prompt, and the
+// keep-working check when the agent stops.
 func (s *Server) todoHook(r *http.Request, q todoRequest) (any, error) {
 	if !s.bearer(r) {
 		return nil, fail(http.StatusForbidden, agentOnly)
+	}
+	agent, ok := hookAgent(q.Agent)
+	if !ok {
+		return nil, fail(http.StatusBadRequest, "unsupported hook agent: "+q.Agent)
 	}
 	if !sessionID.MatchString(q.Session) || (q.Block != "" && !blockID.MatchString(q.Block)) {
 		return nil, fail(http.StatusBadRequest, "bad session or block")
 	}
 	chat := "agent:" + q.Session
-	if err := s.captureFromHook(chat, q); err != nil {
+	if err := s.captureFromHook(chat, agent, q); err != nil {
 		return nil, err
 	}
 	defer s.engine.publish()
-	tr := s.engine.requests.tracker
 	var out any
+	var err error
 	switch q.Event {
 	case todos.EventSession:
-		out = hookContext("SessionStart", tr.Reminder(chat, todos.EventSession, q.Source, nil))
+		out = hookContext(agent, "SessionStart", s.engine.requests.tracker.Reminder(chat, todos.EventSession, q.Source, nil))
 	case todos.EventPrompt:
-		out = hookContext("UserPromptSubmit", tr.Reminder(chat, todos.EventPrompt, "", tr.Newest(chat, q.Prompt)))
+		out, err = s.hookPrompt(chat, agent, q)
 	case "stop":
-		d, err := tr.Stop(chat, q.StopActive, time.Now())
-		if err != nil {
-			return nil, fail(http.StatusInternalServerError, err.Error())
-		}
-		if d.Block {
-			out = map[string]string{"decision": "block", "reason": d.Reason}
-		}
+		out, err = s.hookStop(chat, agent, q)
 	default:
 		return nil, fail(http.StatusBadRequest, "unknown hook event: "+q.Event)
+	}
+	if err != nil {
+		return nil, err
 	}
 	return map[string]any{"output": out}, nil
 }
 
-func hookContext(event, text string) any {
+func (s *Server) hookPrompt(chat, agent string, q todoRequest) (any, error) {
+	tr := s.engine.requests.tracker
+	text := hookPromptText(q.Prompt)
+	// agy fires PreInvocation before every model step inside a turn; ignore
+	// mid-turn steps unless a genuinely new prompt arrived.
+	if agent == transcript.AgyAgent && q.InvocationNum > 1 && (text == "" || tr.Newest(chat, text) != nil) {
+		return hookEmpty(agent), nil
+	}
+	now := time.Now()
+	var newest []int
+	if text != "" {
+		ids, err := tr.CapturePrompt(s.hookInfo(chat, agent, q), todos.Prompt{Text: text, TS: now.UTC().Format(time.RFC3339Nano)}, now)
+		if err != nil {
+			return nil, fail(http.StatusInternalServerError, err.Error())
+		}
+		newest = ids
+	}
+	if len(newest) == 0 && text != "" {
+		newest = tr.Newest(chat, text)
+	}
+	return hookContext(agent, "UserPromptSubmit", tr.Reminder(chat, todos.EventPrompt, "", newest)), nil
+}
+
+func (s *Server) hookStop(chat, agent string, q todoRequest) (any, error) {
+	if agent == transcript.AgyAgent && q.TerminationReason != "" && q.TerminationReason != "NO_TOOL_CALL" {
+		return hookEmpty(agent), nil
+	}
+	d, err := s.engine.requests.tracker.Stop(chat, q.StopActive, time.Now())
+	if err != nil {
+		return nil, fail(http.StatusInternalServerError, err.Error())
+	}
+	if !d.Block {
+		return hookEmpty(agent), nil
+	}
+	if agent == transcript.AgyAgent {
+		return map[string]string{"decision": "continue", "reason": d.Reason}, nil
+	}
+	return map[string]string{"decision": "block", "reason": d.Reason}, nil
+}
+
+func hookEmpty(agent string) any {
+	if agent == transcript.AgyAgent {
+		return map[string]any{}
+	}
+	return nil
+}
+
+func hookContext(agent, event, text string) any {
 	if text == "" {
-		return nil
+		return hookEmpty(agent)
+	}
+	if agent == transcript.AgyAgent {
+		return map[string]any{
+			"injectSteps": []map[string]any{
+				{"systemMessage": map[string]string{"systemMessage": text}},
+			},
+		}
 	}
 	return map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": event, "additionalContext": text}}
 }
 
-// captureFromHook records the chat's latest messages from the transcript the
-// hook names (the engine may not have seen the session yet).
-func (s *Server) captureFromHook(chat string, q todoRequest) error {
-	if q.Transcript == "" {
-		return nil
+func hookPromptText(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.HasPrefix(s, "<") || strings.HasPrefix(s, "!") {
+		return ""
 	}
-	if !transcriptFor(q.Transcript, q.Session) {
-		return fail(http.StatusBadRequest, "that is not this session's transcript")
+	if strings.HasPrefix(s, "/") {
+		fields := strings.Fields(s)
+		if len(fields) < 2 || fields[0] == "/model" || fields[0] == "/effort" {
+			return ""
+		}
 	}
-	t, err := s.engine.reader.Read(q.Transcript, "claude")
-	if err != nil {
-		return fail(http.StatusInternalServerError, "could not read the transcript: "+err.Error())
-	}
-	info := todos.Info{Key: chat, Block: q.Block, Agent: "claude", Cwd: q.Cwd}
+	return s
+}
+
+func (s *Server) hookInfo(chat, agent string, q todoRequest) todos.Info {
+	info := todos.Info{Key: chat, Block: q.Block, Agent: agent, Cwd: q.Cwd}
 	if prev, ok := s.engine.requests.tracker.Chat(chat); ok {
 		info.Title = prev.Title
 	}
-	if _, err := s.engine.requests.tracker.Capture(info, promptsOf(t), time.Now()); err != nil {
+	return info
+}
+
+// captureFromHook records the chat's latest messages from the transcript the
+// hook names (the engine may not have seen the session yet).
+func (s *Server) captureFromHook(chat, agent string, q todoRequest) error {
+	path := q.Transcript
+	if path != "" {
+		if !transcriptFor(agent, path, q.Session) {
+			return fail(http.StatusBadRequest, "that is not this session's transcript")
+		}
+	} else {
+		path = transcript.PathFor(agent, q.Cwd, q.Session, "")
+	}
+	if path == "" {
+		return nil
+	}
+	t, err := s.engine.reader.Read(path, agent)
+	if err != nil {
+		return fail(http.StatusInternalServerError, "could not read the transcript: "+err.Error())
+	}
+	if t.Missing {
+		return nil
+	}
+	if _, err := s.engine.requests.tracker.Capture(s.hookInfo(chat, agent, q), promptsOf(t), time.Now()); err != nil {
 		return fail(http.StatusInternalServerError, err.Error())
 	}
 	return nil

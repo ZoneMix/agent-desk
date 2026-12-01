@@ -73,7 +73,7 @@ func TestRead(t *testing.T) {
 			name:  "grok",
 			agent: "grok",
 			lines: []string{
-				`{"type":"user","content":"Summarize main.go"}`,
+				`{"type":"user","content":"<user_query>Summarize main.go</user_query>"}`,
 				`{"type":"user","content":"continue","synthetic_reason":"auto_continue"}`,
 				`{"type":"assistant","content":"Reading it.","model_id":"grok-4.7","reasoning_effort":"high","tool_calls":[{"function":{"name":"read_file","arguments":"{\"path\":\"/home/user/project/main.go\"}"}}]}`,
 			},
@@ -195,5 +195,14 @@ func TestExpandShowsEarlierHistory(t *testing.T) {
 	tr = read(t, r, path, "claude")
 	if len(tr.Messages) != 1001 || tr.Messages[1000].Text != "prompt 1000" {
 		t.Fatalf("after a new line: %d messages", len(tr.Messages))
+	}
+}
+
+func TestGrokUserQueryIsRequest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "chat_history.jsonl")
+	writeFile(t, path, `{"type":"user","prompt_index":0,"content":"<user_query>Fix the login redirect</user_query>"}`+"\n")
+	tr := read(t, NewReader(), path, "grok")
+	if len(tr.Messages) != 1 || tr.Messages[0].Text != "Fix the login redirect" || !IsRequest(tr.Messages[0]) {
+		t.Fatalf("grok user_query should unwrap as a request: %+v", tr.Messages)
 	}
 }

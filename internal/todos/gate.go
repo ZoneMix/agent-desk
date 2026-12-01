@@ -14,7 +14,7 @@ const (
 	listed      = 12   // requests named in one reminder
 	itemChars   = 140  // each on one line of at most this many characters
 	contextCap  = 4000 // well under Claude Code's 10,000-character limit
-	commandHelp = "Update them with adesk (run it with Bash): `adesk todo list`, `adesk todo start ID`, " +
+	commandHelp = "Update them with adesk: `adesk todo list`, `adesk todo start ID`, " +
 		"`adesk todo done ID --note \"what you did\"`, `adesk todo note ID \"where it stands or what you need\"`, " +
 		"`adesk todo add --parent ID \"a step\"`."
 )
@@ -28,10 +28,10 @@ type Decision struct {
 func (t *Tracker) gateOnLocked(c Chat) bool { return !t.settings.GateOff && !c.GateOff }
 
 // Stop decides whether chat key's agent may stop. It blocks once for a list
-// of requests it has said nothing about, never while Claude is already
-// continuing for a stop hook (active), never twice for the same list, and
-// not after maxBlocks blocks the agent never answered.
-func (t *Tracker) Stop(key string, active bool, now time.Time) (Decision, error) {
+// of requests it has not finished or explained, never twice for the same
+// list, and not after maxBlocks blocks the agent never answered. Another stop
+// hook running first (active) does not bypass an unseen list.
+func (t *Tracker) Stop(key string, _ bool, now time.Time) (Decision, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	c, ok := t.chats[key]
@@ -48,7 +48,7 @@ func (t *Tracker) Stop(key string, active bool, now time.Time) (Decision, error)
 		return Decision{}, t.saveLocked(c)
 	}
 	sig := signature(pending)
-	if active || sig == c.Gate.Sig || c.Gate.Blocks >= maxBlocks {
+	if sig == c.Gate.Sig || c.Gate.Blocks >= maxBlocks {
 		return Decision{}, nil
 	}
 	c = c.clone()
@@ -128,14 +128,14 @@ func (t *Tracker) Reminder(key, event, source string, newest []int) string {
 	case event == EventSession:
 		b.WriteString("Agent Desk records each message the person sends in this chat as a request, with its progress, so none is lost (not even after a compaction).\n")
 	case len(newest) > 0:
-		fmt.Fprintf(&b, "Agent Desk recorded this message as request %s. When it is finished, run `adesk todo done ID --note \"what you did\"`.\n", idList(newest))
+		fmt.Fprintf(&b, "Agent Desk recorded this message as request %s (in progress). When finished, run `adesk todo done ID --note \"what you did\"`; if waiting on the person or blocked, run `adesk todo note ID \"why\"`.\n", idList(newest))
 	default:
-		b.WriteString("Agent Desk records this message as a request; `adesk todo list` shows its number. When it is finished, run `adesk todo done ID --note \"what you did\"`.\n")
+		b.WriteString("Agent Desk records this message as a request; `adesk todo list` shows its number. When finished, run `adesk todo done ID --note \"what you did\"`; if waiting on the person or blocked, run `adesk todo note ID \"why\"`.\n")
 	}
 	if len(pending) > 0 {
 		b.WriteString("Requests still open in this chat (oldest first):\n")
 		writeList(&b, pending)
-		b.WriteString("Keep working on them until they are done. ")
+		b.WriteString("Run `adesk todo start ID` when picking up an earlier open request, and keep working on them until they are done. ")
 	}
 	if event == EventSession || len(pending) > 0 {
 		b.WriteString(commandHelp)

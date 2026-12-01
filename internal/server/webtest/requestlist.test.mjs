@@ -33,6 +33,21 @@ test('Open shows what is left: unfinished messages and their unfinished parts', 
   assert.equal(visible(sections(items).current, 'all').length, 3);
 });
 
+test('Open hides a parent row when all of its parts are dropped or done', () => {
+  const settledParents = tree([
+    { id: 12, parent: 10, text: 'second part', status: 'dropped' },
+    { id: 11, parent: 10, text: 'first part', status: 'dropped' },
+    { id: 10, text: 'Two dropped parts', status: 'open' },
+    { id: 15, parent: 13, text: 'done part', status: 'done' },
+    { id: 14, parent: 13, text: 'dropped part', status: 'dropped' },
+    { id: 13, text: 'Done and dropped parts', status: 'doing' },
+    { id: 16, text: 'Standalone open request', status: 'open' },
+  ]);
+  const open = visible(settledParents, 'open');
+  assert.deepEqual(open.map((e) => e.item.id), [16]);
+  assert.deepEqual(visible(settledParents, 'all').map((e) => e.item.id), [10, 13, 16]);
+});
+
 test('progress and the header chip', () => {
   assert.deepEqual(progress({ done: 2, total: 4 }), { done: 2, total: 4, share: 0.5, label: '2 of 4 done' });
   assert.equal(progress(null).label, 'No requests yet');

@@ -14,9 +14,9 @@ func stop(t *testing.T, tr *Tracker, key string, active bool) Decision {
 	return d
 }
 
-// The check blocks once for a list, never while Claude is already
-// continuing for a stop hook, never twice for the same list, and asks again
-// only when the list changes.
+// The check blocks once for a list, never twice for the same list, and asks
+// again only when the list changes. A Doing item always counts as unexplained
+// even with a note; `adesk todo note` moves it back to Open and explains it.
 func TestStopBlocksOnceNoLoop(t *testing.T) {
 	tr, _ := newTracker(t)
 	capture(t, tr, chat, Prompt{ID: "u1", Text: "Fix the login redirect", TS: at(1)})
@@ -25,7 +25,7 @@ func TestStopBlocksOnceNoLoop(t *testing.T) {
 		t.Fatalf("first stop: %+v", d)
 	}
 	if stop(t, tr, chat.Key, true).Block {
-		t.Fatal("blocked while already continuing for a stop hook")
+		t.Fatal("blocked twice for the same list with active=true")
 	}
 	if stop(t, tr, chat.Key, false).Block {
 		t.Fatal("blocked twice for the same list")
@@ -34,10 +34,25 @@ func TestStopBlocksOnceNoLoop(t *testing.T) {
 	if d := stop(t, tr, chat.Key, false); !d.Block || !strings.Contains(d.Reason, "#2 [open]") {
 		t.Fatalf("a new request asks again: %+v", d)
 	}
-	note := "waiting on the person for the copy"
+	// Starting an item with --note keeps it Doing and unexplained.
+	startNote := "working on it"
 	for _, id := range []int{1, 2} {
-		if _, err := tr.Update(chat.Key, id, Change{Status: Doing, Note: &note, By: ByAgent}, t0); err != nil {
+		if _, err := tr.Update(chat.Key, id, Change{Status: Doing, Note: &startNote, By: ByAgent}, t0); err != nil {
 			t.Fatal(err)
+		}
+	}
+	capture(t, tr, chat, Prompt{ID: "u3", Text: "Also the header", TS: at(3)})
+	if d := stop(t, tr, chat.Key, false); !d.Block || !strings.Contains(d.Reason, "#1 [in progress]") || !strings.Contains(d.Reason, "#2 [in progress]") {
+		t.Fatalf("doing items with a start note must still block: %+v", d)
+	}
+	// Explaining with `adesk todo note` moves Doing back to Open with a note.
+	waitNote := "waiting on the person for the copy"
+	for _, id := range []int{1, 2, 3} {
+		if _, err := tr.Update(chat.Key, id, Change{Note: &waitNote, By: ByAgent}, t0); err != nil {
+			t.Fatal(err)
+		}
+		if got := find(tr, id); got.Status != Open || got.Note != waitNote {
+			t.Fatalf("note on item %d: got %+v, want open with note", id, got)
 		}
 	}
 	if stop(t, tr, chat.Key, false).Block {
@@ -45,6 +60,36 @@ func TestStopBlocksOnceNoLoop(t *testing.T) {
 	}
 	if c, _ := tr.Chat(chat.Key); c.Gate != (Gate{}) {
 		t.Fatalf("a clear list resets the check: %+v", c.Gate)
+	}
+}
+
+// Another Stop hook firing first (active=true) or closing 1 of 3 items must
+// still enforce remaining unseen unfinished requests without looping.
+func TestStopMultiHookAndPartialProgress(t *testing.T) {
+	tr, _ := newTracker(t)
+	capture(t, tr, chat,
+		Prompt{ID: "u1", Text: "First task", TS: at(1)},
+		Prompt{ID: "u2", Text: "Second task", TS: at(2)},
+		Prompt{ID: "u3", Text: "Third task", TS: at(3)},
+	)
+	// Another stop hook blocked earlier, so our hook sees active=true first.
+	d := stop(t, tr, chat.Key, true)
+	if !d.Block || !strings.Contains(d.Reason, "#1 [open]") || !strings.Contains(d.Reason, "#3 [open]") {
+		t.Fatalf("unseen list with active=true must block: %+v", d)
+	}
+	if stop(t, tr, chat.Key, true).Block {
+		t.Fatal("same list must not loop")
+	}
+	// Agent finishes #1, tries to stop with active=true while #2 and #3 remain.
+	if _, err := tr.Update(chat.Key, 1, Change{Status: Done, By: ByAgent}, t0); err != nil {
+		t.Fatal(err)
+	}
+	d = stop(t, tr, chat.Key, true)
+	if !d.Block || strings.Contains(d.Reason, "#1 ") || !strings.Contains(d.Reason, "#2 [open]") || !strings.Contains(d.Reason, "#3 [open]") {
+		t.Fatalf("partial progress must block for remaining items: %+v", d)
+	}
+	if stop(t, tr, chat.Key, true).Block {
+		t.Fatal("remaining list must not loop on repeat")
 	}
 }
 
@@ -134,8 +179,13 @@ func TestReminderText(t *testing.T) {
 		t.Fatalf("newest %v", newest)
 	}
 	prompt := tr.Reminder(chat.Key, EventPrompt, "", newest)
-	if !strings.Contains(prompt, "request #2 (its parts: #3, #4)") || !strings.Contains(prompt, "#1 [open]") || strings.Contains(prompt, "#3 [open]") {
-		t.Fatalf("prompt reminder:\n%s", prompt)
+	for _, want := range []string{"request #2 (its parts: #3, #4)", "#1 [open]", "adesk todo done ID", "adesk todo note ID", "adesk todo start ID"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt reminder lacks %q:\n%s", want, prompt)
+		}
+	}
+	if strings.Contains(prompt, "#3 [open]") {
+		t.Fatalf("prompt reminder should not repeat current parts in open list:\n%s", prompt)
 	}
 	if tr.Newest(chat.Key, "something else") != nil {
 		t.Fatal("a prompt the transcript lacks has no numbers yet")

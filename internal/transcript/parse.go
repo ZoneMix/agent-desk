@@ -14,7 +14,7 @@ var (
 		"local-command-stderr", "task-notification", "user-prompt-submit-hook", "project", "channel-context", "context",
 	}
 	injected     []*regexp.Regexp
-	wrapperTags  = regexp.MustCompile(`</?(wake|bash-input|bash-stdout|bash-stderr|pasted_content)\b[^>]*>`)
+	wrapperTags  = regexp.MustCompile(`</?(wake|bash-input|bash-stdout|bash-stderr|pasted_content|user_query)\b[^>]*>`)
 	crossSession = regexp.MustCompile(`(?s)<cross-session-message\b[^>]*from-name="([^"]*)"[^>]*>(.*?)</cross-session-message>`)
 	spaces       = regexp.MustCompile(`\s+`)
 )

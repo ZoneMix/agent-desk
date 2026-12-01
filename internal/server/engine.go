@@ -395,11 +395,13 @@ func (e *Engine) reindexLocked() {
 	var watch []string
 	paths := map[string]string{}
 	blocks := map[string]bool{}
+	chats := map[string]bool{}
 	for _, a := range e.agents {
 		key := "agent:" + a.BlockID
 		path := transcript.PathFor(a.Agent, a.Cwd, a.AgentSessionID, a.TranscriptPath)
 		paths[key] = path
 		blocks[a.BlockID] = true
+		chats[a.ArchiveKey()] = true
 		e.read(key, path, a.Agent)
 		watch = append(watch, path)
 	}
@@ -414,6 +416,9 @@ func (e *Engine) reindexLocked() {
 	pruneKeys(e.choices, paths)
 	pruneKeys(e.suggests, paths)
 	pruneKeys(e.closing, blocks)
+	if e.requests != nil {
+		pruneKeys(e.requests.sizes, chats)
+	}
 	e.reindexTasksLocked()
 	if e.hub != nil { // tests run the engine without one
 		e.hub.Watch(watch)

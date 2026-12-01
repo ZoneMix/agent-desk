@@ -156,3 +156,16 @@ func TestTodoHook(t *testing.T) {
 		t.Fatalf("engine down: err %v, out %q", err, out.String())
 	}
 }
+
+func TestTodoHookMultiAgentFields(t *testing.T) {
+	got := fakeEngine(t, `{"output":{"decision":"continue","reason":"finish it"}}`)
+	agyIn := `{"conversationId":"conv-1","transcriptPath":"/t/transcript_full.jsonl","cwd":"/w","lastUserInput":"Fix bug","continuationActive":true,"terminationReason":"NO_TOOL_CALL","invocationNum":2}`
+	if out := runOut(t, agyIn, "hook", "stop", "--agent", "agy"); out != `{"decision":"continue","reason":"finish it"}`+"\n" {
+		t.Fatalf("output %q", out)
+	}
+	b := (*got)[0].body
+	if b["agent"] != "agy" || b["event"] != "stop" || b["session"] != "conv-1" || b["transcript"] != "/t/transcript_full.jsonl" ||
+		b["prompt"] != "Fix bug" || b["stopActive"] != true || b["terminationReason"] != "NO_TOOL_CALL" || b["invocationNum"] != 2.0 {
+		t.Fatalf("sent %+v", b)
+	}
+}

@@ -201,27 +201,67 @@ func addTodo(block string, args []string, stdout io.Writer) error {
 	return nil
 }
 
-// todoHook passes a Claude Code hook's event to the engine and prints the
-// JSON the hook should answer with, or nothing. It never starts the engine
-// and gives up quickly: a hook must not hold Claude up.
+type hookPayload struct {
+	SessionID          string `json:"session_id"`
+	SessionIDCamel     string `json:"sessionId"`
+	ConversationID     string `json:"conversationId"`
+	TranscriptPath     string `json:"transcript_path"`
+	TranscriptCamel    string `json:"transcriptPath"`
+	Cwd                string `json:"cwd"`
+	Source             string `json:"source"`
+	Prompt             string `json:"prompt"`
+	LastUserInput      string `json:"lastUserInput"`
+	StopHookActive     bool   `json:"stop_hook_active"`
+	ContinuationActive bool   `json:"continuationActive"`
+	ContinuationSnake  bool   `json:"continuation_active"`
+	TerminationReason  string `json:"terminationReason"`
+	TerminationSnake   string `json:"termination_reason"`
+	InvocationNum      int    `json:"invocationNum"`
+	InvocationSnake    int    `json:"invocation_num"`
+}
+
+func firstNonEmpty(xs ...string) string {
+	for _, x := range xs {
+		if x != "" {
+			return x
+		}
+	}
+	return ""
+}
+
+// todoHook passes a Claude Code, Antigravity (agy), or Grok hook event to the
+// engine and prints the JSON the hook should answer with, or nothing. It never
+// starts the engine and gives up quickly: a hook must not hold the agent up.
 func todoHook(args []string, stdin io.Reader, stdout io.Writer) error {
-	if len(args) != 1 {
-		return errors.New("usage: adesk todo hook session|prompt|stop (the hook's JSON on stdin)")
+	fs := flag.NewFlagSet("todo hook", flag.ContinueOnError)
+	agent := fs.String("agent", "", "agent kind: claude, agy, or grok")
+	words, err := parseAnywhere(fs, args)
+	if err != nil {
+		return err
 	}
-	var in struct {
-		SessionID      string `json:"session_id"`
-		TranscriptPath string `json:"transcript_path"`
-		Cwd            string `json:"cwd"`
-		Source         string `json:"source"`
-		Prompt         string `json:"prompt"`
-		StopHookActive bool   `json:"stop_hook_active"`
+	if len(words) != 1 {
+		return errors.New("usage: adesk todo hook [--agent NAME] session|prompt|stop (the hook's JSON on stdin)")
 	}
+	var in hookPayload
 	if err := json.NewDecoder(io.LimitReader(stdin, maxHookBody)).Decode(&in); err != nil {
 		return fmt.Errorf("unreadable hook input: %w", err)
 	}
+	invNum := in.InvocationNum
+	if invNum == 0 {
+		invNum = in.InvocationSnake
+	}
 	body := map[string]any{
-		"event": args[0], "block": os.Getenv("REX_BLOCK"), "session": in.SessionID, "cwd": in.Cwd,
-		"transcript": in.TranscriptPath, "source": in.Source, "prompt": in.Prompt, "stopActive": in.StopHookActive,
+		"event":             words[0],
+		"agent":             *agent,
+		"block":             os.Getenv("REX_BLOCK"),
+		"session":           firstNonEmpty(in.SessionID, in.SessionIDCamel, in.ConversationID),
+		"cwd":               in.Cwd,
+		"transcript":        firstNonEmpty(in.TranscriptPath, in.TranscriptCamel),
+		"source":            in.Source,
+		"prompt":            firstNonEmpty(in.Prompt, in.LastUserInput),
+		"stopActive":        in.StopHookActive || in.ContinuationActive || in.ContinuationSnake,
+		"terminationReason": firstNonEmpty(in.TerminationReason, in.TerminationSnake),
+		"invocationNum":     invNum,
 	}
 	var r struct {
 		Output json.RawMessage `json:"output"`

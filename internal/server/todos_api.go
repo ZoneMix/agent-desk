@@ -27,15 +27,18 @@ type todoRequest struct {
 	On     bool    `json:"on"`
 	All    bool    `json:"all"`
 	// adesk and the hook
-	Op         string `json:"op"`
-	Block      string `json:"block"`
-	Event      string `json:"event"`
-	Session    string `json:"session"`
-	Cwd        string `json:"cwd"`
-	Transcript string `json:"transcript"`
-	Source     string `json:"source"`
-	StopActive bool   `json:"stopActive"`
-	Prompt     string `json:"prompt"`
+	Op                string `json:"op"`
+	Block             string `json:"block"`
+	Agent             string `json:"agent"`
+	Event             string `json:"event"`
+	Session           string `json:"session"`
+	Cwd               string `json:"cwd"`
+	Transcript        string `json:"transcript"`
+	Source            string `json:"source"`
+	StopActive        bool   `json:"stopActive"`
+	Prompt            string `json:"prompt"`
+	TerminationReason string `json:"terminationReason"`
+	InvocationNum     int    `json:"invocationNum"`
 }
 
 const (
@@ -45,7 +48,7 @@ const (
 
 var (
 	blockID   = regexp.MustCompile(`^block:[0-9a-f-]{8,64}$`)
-	sessionID = regexp.MustCompile(`^[A-Za-z0-9-]{8,64}$`)
+	sessionID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 )
 
 func (s *Server) todoRoutes() map[string]func(*http.Request, todoRequest) (any, error) {

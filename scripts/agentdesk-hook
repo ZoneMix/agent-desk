@@ -12,12 +12,13 @@
 # that runs directly in a Rex pane with a tty: headless children, subagents
 # and agents inside tmux are skipped.
 #
-# For Claude it also asks Agent Desk about the chat's requests (adesk todo
-# hook) and prints the one JSON object Claude Code reads back: the open
-# requests as context at a session start (after a compaction too) and with
-# each prompt, and on stop, once, a block naming the requests the agent has
-# not finished or explained. It prints nothing else, ever. AGENTDESK_TODOS=off
-# turns that part off; ADESK_BIN picks the adesk to use.
+# For Claude, Antigravity (agy), and Grok it also asks Agent Desk about the
+# chat's requests (adesk todo hook) and prints the one JSON object the agent
+# reads back: the open requests as context at a session start (after a
+# compaction too) and with each prompt, and on stop, once, a block or continue
+# naming the requests the agent has not finished or explained. It prints
+# nothing else, ever. AGENTDESK_TODOS=off turns that part off; ADESK_BIN picks
+# the adesk to use.
 
 STATE_DIR="${AGENTDESK_STATE_DIR:-$HOME/.local/state/agentdesk}"
 AGENTS_DIR="$STATE_DIR/agents"
@@ -100,15 +101,18 @@ first_line() {
 }
 
 # Ask Agent Desk about this chat's requests for hook event $1 (session,
-# prompt or stop). Prints one compact JSON object, or nothing: for Grok,
-# with tracking off, or when the engine does not answer in time.
+# prompt or stop). Prints one compact JSON object, or nothing when tracking
+# is off or the engine does not answer in time.
 todo_hook() {
-  [ "$agent" = claude ] || return 0
+  case "$agent" in
+    claude | agy | grok) ;;
+    *) return 0 ;;
+  esac
   [ "${AGENTDESK_TODOS:-on}" != off ] || return 0
   adesk=${ADESK_BIN:-$(command -v adesk 2>/dev/null)}
   [ -n "$adesk" ] || adesk="$HOME/.local/bin/adesk"
   [ -x "$adesk" ] || return 0
-  out=$(printf '%s' "$payload" | "$adesk" todo hook "$1" 2>/dev/null) || return 0
+  out=$(printf '%s' "$payload" | "$adesk" todo hook "$1" --agent "$agent" 2>/dev/null) || return 0
   printf '%s' "$out" | jq -ce 'select(type == "object")' 2>/dev/null
 }
 
@@ -159,7 +163,8 @@ main() {
   case "$tty" in ttys[0-9]*) ;; *) return 0 ;; esac
 
   payload=$(cat 2>/dev/null)
-  if printf '%s' "$payload" | jq -e '(.subagent_type // .subagentType // "") != ""' >/dev/null 2>&1; then
+  if printf '%s' "$payload" | jq -e '(.subagent_type // .subagentType // .parentConversationId // .parent_conversation_id // "") != ""' >/dev/null 2>&1; then
+    [ "$agent" != agy ] || printf '{}\n' >&3
     return 0
   fi
   field() { printf '%s' "$payload" | jq -r "$1 // empty" 2>/dev/null; }
@@ -176,6 +181,20 @@ main() {
 
   mkdir -p "$AGENTS_DIR" "$REPLIES_DIR" 2>/dev/null || return 0
   entry="$AGENTS_DIR/$uuid.json"
+  # Guard against agy subagents (same parent pid, different conversationId)
+  # overwriting the main pane's registry entry. A subagent starts while the
+  # parent turn is working; a human /new starts only while idle or done.
+  if [ "$agent" = agy ] && [ -n "$sid" ] && [ "$action" != end ]; then
+    prev_pid=$(jq -r '.pid // empty' "$entry" 2>/dev/null)
+    prev_sid=$(jq -r '.session_id // empty' "$entry" 2>/dev/null)
+    prev_state=$(jq -r '.state // empty' "$entry" 2>/dev/null)
+    if [ "$prev_pid" = "$pid" ] && [ -n "$prev_sid" ] && [ "$prev_sid" != "$sid" ]; then
+      if [ "$action" != session ] || [ "$prev_state" = working ]; then
+        printf '{}\n' >&3
+        return 0
+      fi
+    fi
+  fi
   reply="$REPLIES_DIR/$uuid.md"
   previous_state=$(jq -r '.state // empty' "$entry" 2>/dev/null)
   reply_at=$(jq -r '.reply_at // empty' "$entry" 2>/dev/null)
@@ -199,7 +218,7 @@ main() {
       state=idle
       ;;
     done)
-      if printf '%s' "$todo" | jq -e '.decision == "block"' >/dev/null 2>&1; then
+      if printf '%s' "$todo" | jq -e '.decision == "block" or .decision == "continue"' >/dev/null 2>&1; then
         state=working # sent back to its open requests: the turn goes on
       else
         finish_turn

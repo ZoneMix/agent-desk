@@ -214,7 +214,7 @@ func TestHookOutputs(t *testing.T) {
 		t.Fatalf("prompt: %v", out)
 	}
 	_, out = hook(env, bearerCred, with(map[string]any{"event": "stop"}))
-	if out["decision"] != "block" || !strings.Contains(out["reason"].(string), "#1 [open]") || !strings.Contains(out["reason"].(string), "#2 [open]") {
+	if out["decision"] != "block" || !strings.Contains(out["reason"].(string), "#1 [open]") || !strings.Contains(out["reason"].(string), "#2 [in progress]") {
 		t.Fatalf("first stop: %v", out)
 	}
 	if _, out = hook(env, bearerCred, with(map[string]any{"event": "stop", "stopActive": true})); out != nil {
@@ -222,6 +222,70 @@ func TestHookOutputs(t *testing.T) {
 	}
 	if _, out = hook(env, bearerCred, with(map[string]any{"event": "stop"})); out != nil {
 		t.Fatalf("second stop for the same list: %v", out)
+	}
+}
+
+func TestHookMultiAgentAgyAndGrok(t *testing.T) {
+	env := newTestEnv(t)
+	// Antigravity (agy): prompt captured immediately before transcript flush,
+	// mid-turn invocationNum > 1 suppressed, stop returns continue only on NO_TOOL_CALL.
+	agySess := "a9a9a9a9-0000-4000-8000-000000000001"
+	agyPath := transcript.PathFor("agy", env.home, agySess, "")
+	agyBase := map[string]any{"agent": "agy", "block": blockA, "session": agySess, "cwd": env.home, "transcript": agyPath}
+	agyCall := func(extra map[string]any) (int, map[string]any) {
+		body := map[string]any{}
+		for k, v := range agyBase {
+			body[k] = v
+		}
+		for k, v := range extra {
+			body[k] = v
+		}
+		return hook(env, bearerCred, body)
+	}
+	if status, _ := agyCall(map[string]any{"event": "session", "transcript": "/etc/hosts"}); status != http.StatusBadRequest {
+		t.Fatalf("agy invalid transcript path: %d", status)
+	}
+	status, out := agyCall(map[string]any{"event": "prompt", "prompt": "Ship the fix", "invocationNum": 1})
+	if status != http.StatusOK {
+		t.Fatalf("agy prompt: %d %v", status, out)
+	}
+	steps, _ := out["injectSteps"].([]any)
+	if len(steps) != 1 {
+		t.Fatalf("agy injectSteps: %v", out)
+	}
+	msg := steps[0].(map[string]any)["systemMessage"].(map[string]any)["systemMessage"].(string)
+	if !strings.Contains(msg, "request #1") {
+		t.Fatalf("agy prompt reminder: %s", msg)
+	}
+	// Mid-turn invocationNum > 1 with same prompt must return empty {}.
+	status, out = agyCall(map[string]any{"event": "prompt", "prompt": "Ship the fix", "invocationNum": 2})
+	if status != http.StatusOK || len(out) != 0 {
+		t.Fatalf("agy mid-turn prompt should return {}: %d %v", status, out)
+	}
+	// Stop with non-NO_TOOL_CALL termination reason must not block.
+	status, out = agyCall(map[string]any{"event": "stop", "terminationReason": "USER_CANCELED"})
+	if status != http.StatusOK || len(out) != 0 {
+		t.Fatalf("agy USER_CANCELED stop should not block: %d %v", status, out)
+	}
+	// Stop with NO_TOOL_CALL blocks with decision="continue".
+	status, out = agyCall(map[string]any{"event": "stop", "terminationReason": "NO_TOOL_CALL"})
+	if status != http.StatusOK || out["decision"] != "continue" || !strings.Contains(out["reason"].(string), "#1 [in progress]") {
+		t.Fatalf("agy NO_TOOL_CALL stop: %d %v", status, out)
+	}
+	// Grok: transcript path validated under ~/.grok/sessions/, <user_query> captured.
+	grokSess := "60606060-0000-4000-8000-000000000002"
+	grokPath := transcript.PathFor("grok", env.home, grokSess, "")
+	appendTranscript(t, grokPath, `{"type":"user","prompt_index":0,"content":"<user_query>Audit the hooks</user_query>"}`)
+	status, out = hook(env, bearerCred, map[string]any{
+		"agent": "grok", "block": blockB, "session": grokSess, "cwd": env.home, "transcript": grokPath,
+		"event": "prompt", "prompt": "Audit the hooks",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("grok prompt: %d %v", status, out)
+	}
+	ctx := out["hookSpecificOutput"].(map[string]any)
+	if ctx["hookEventName"] != "UserPromptSubmit" || !strings.Contains(ctx["additionalContext"].(string), "request #2") {
+		t.Fatalf("grok prompt output: %v", out)
 	}
 }
 

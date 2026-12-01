@@ -32,8 +32,8 @@ export function sections(items) {
 export function visible(entries, filter) {
   if (filter === 'all') return entries;
   return entries
-    .map((e) => ({ item: e.item, parts: e.parts.filter(unfinished) }))
-    .filter((e) => (e.parts.length ? true : unfinished(e.item)));
+    .filter((e) => (e.parts.length ? e.parts.some(unfinished) : unfinished(e.item)))
+    .map((e) => ({ item: e.item, parts: e.parts.filter(unfinished) }));
 }
 
 // "n of m done" and the share for the bar, from the engine's counts.

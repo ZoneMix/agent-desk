@@ -263,3 +263,140 @@ func TestEarlierUpdatesCountPartsAndAgentChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestCapturePromptAutoStartsAndDeduplicates(t *testing.T) {
+	tr, _ := newTracker(t)
+	now := t0.Add(time.Hour)
+	longText := strings.Repeat("word ", 1000) + "end"
+	ids, err := tr.CapturePrompt(chat, Prompt{Text: longText, TS: now.Format(time.RFC3339Nano)}, now)
+	if err != nil || len(ids) != 1 || ids[0] != 1 {
+		t.Fatalf("CapturePrompt long: ids=%v err=%v", ids, err)
+	}
+	if it := find(tr, 1); it.Status != Doing {
+		t.Fatalf("live prompt should start as Doing, got %s", it.Status)
+	}
+	// Later transcript read with real UUID and >4000-char text must not duplicate.
+	added, err := tr.Capture(chat, []Prompt{{ID: "u-long", Text: longText, TS: now.Add(time.Second).Format(time.RFC3339Nano)}}, now.Add(2*time.Second))
+	if err != nil || added != 0 {
+		t.Fatalf("transcript echo added %d, err=%v", added, err)
+	}
+	if len(tr.Items(chat.Key)) != 1 || tr.Items(chat.Key)[0].Msg != "u-long" {
+		t.Fatalf("expected upgraded Msg without duplicate: %+v", tr.Items(chat.Key))
+	}
+	// Grok has empty TS in transcript: must upgrade hook Msg and never duplicate even hours later.
+	grok := Info{Key: "agent:grok-1", Block: "block:grok", Agent: "grok", Cwd: "/work/app"}
+	gIDs, err := tr.CapturePrompt(grok, Prompt{Text: "- step one\n- step two"}, now)
+	if err != nil || len(gIDs) != 3 {
+		t.Fatalf("grok CapturePrompt list: %v %v", gIDs, err)
+	}
+	for _, it := range tr.Items(grok.Key) {
+		if it.Status != Doing {
+			t.Fatalf("grok list item %d should be Doing, got %s", it.ID, it.Status)
+		}
+	}
+	if n, err := tr.Capture(grok, []Prompt{{ID: "p0", Text: "- step one\n- step two"}}, now.Add(2*time.Second)); err != nil || n != 0 {
+		t.Fatalf("grok transcript echo: added=%d err=%v", n, err)
+	}
+	if n, err := tr.Capture(grok, []Prompt{{ID: "p0", Text: "- step one\n- step two"}}, now.Add(2*time.Hour)); err != nil || n != 0 {
+		t.Fatalf("grok later reread duplicated: added=%d err=%v", n, err)
+	}
+}
+
+func TestSettledFixpointDropReopenAndPreservesBlock(t *testing.T) {
+	tr, _ := newTracker(t)
+	capture(t, tr, chat, Prompt{ID: "u1", Text: "- part a\n- part b", TS: at(1)})
+	// Grandchild under #2: finishing #4 settles #2 and #1 (once #3 is dropped).
+	sub, err := tr.Add(chat.Key, 2, "grandchild step", ByAgent, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.Update(chat.Key, 3, Change{Status: Dropped, By: ByPerson}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.Update(chat.Key, sub.ID, Change{Status: Done, By: ByAgent}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if find(tr, 2).Status != Done || find(tr, 1).Status != Done {
+		t.Fatalf("grandchildren must settle parent and grandparent: #2=%s #1=%s", find(tr, 2).Status, find(tr, 1).Status)
+	}
+	// Moving all live children back to Open settles parent from Doing back to Open.
+	if _, err := tr.Update(chat.Key, sub.ID, Change{Status: Doing, By: ByAgent}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if find(tr, 1).Status != Doing {
+		t.Fatalf("expected parent Doing, got %s", find(tr, 1).Status)
+	}
+	note := "waiting on answer"
+	if _, err := tr.Update(chat.Key, sub.ID, Change{Note: &note, By: ByAgent}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if find(tr, sub.ID).Status != Open || find(tr, 2).Status != Open || find(tr, 1).Status != Open {
+		t.Fatalf("all live children open should settle ancestors to Open: sub=%s #2=%s #1=%s", find(tr, sub.ID).Status, find(tr, 2).Status, find(tr, 1).Status)
+	}
+	// Reopening parent by person clears descendant notes so Stop blocks again.
+	if _, err := tr.Update(chat.Key, 1, Change{Status: Open, By: ByPerson}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if find(tr, sub.ID).Note != "" {
+		t.Fatalf("reopening parent must clear child/descendant notes, got %q", find(tr, sub.ID).Note)
+	}
+	// Dropping all children drops the parent.
+	if _, err := tr.Update(chat.Key, sub.ID, Change{Status: Dropped, By: ByPerson}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.Update(chat.Key, 3, Change{Status: Dropped, By: ByPerson}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if find(tr, 2).Status != Dropped || find(tr, 1).Status != Dropped {
+		t.Fatalf("all dropped children must drop parent: #2=%s #1=%s", find(tr, 2).Status, find(tr, 1).Status)
+	}
+	// Capture with empty Block must not clobber existing c.Block.
+	noBlock := chat
+	noBlock.Block = ""
+	capture(t, tr, noBlock, Prompt{ID: "u2", Text: "Another ask", TS: at(2)})
+	if c, _ := tr.Chat(chat.Key); c.Block != chat.Block {
+		t.Fatalf("Capture clobbered Block: got %q, want %q", c.Block, chat.Block)
+	}
+}
+
+func TestAddOnCarriedResetsCurrentChatBlocks(t *testing.T) {
+	tr, _ := newTracker(t)
+	capture(t, tr, chat, Prompt{ID: "u1", Text: "Carried ask", TS: at(1)})
+	next := chat
+	next.Key = "agent:sess-2"
+	capture(t, tr, next, Prompt{ID: "v1", Text: "New ask", TS: at(2)})
+	if d, err := tr.Stop(next.Key, false, t0); err != nil || !d.Block {
+		t.Fatalf("stop: %+v %v", d, err)
+	}
+	if c, _ := tr.Chat(next.Key); c.Gate.Blocks != 1 {
+		t.Fatalf("expected Blocks=1, got %d", c.Gate.Blocks)
+	}
+	if _, err := tr.Add(next.Key, 1, "sub-step on carried", ByAgent, t0); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := tr.Chat(next.Key); c.Gate.Blocks != 0 {
+		t.Fatalf("Add on carried parent must reset current chat Blocks, got %d", c.Gate.Blocks)
+	}
+}
+
+func TestUnderResolvesSymlinks(t *testing.T) {
+	tr, _ := newTracker(t)
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real", "proj")
+	if err := os.MkdirAll(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(base, "link")
+	if err := os.Symlink(filepath.Join(base, "real"), linkDir); err != nil {
+		t.Fatal(err)
+	}
+	info := chat
+	info.Cwd = filepath.Join(linkDir, "proj")
+	capture(t, tr, info, Prompt{ID: "u1", Text: "Symlink ask", TS: at(1)})
+	if got := tr.Under(realDir); len(got) != 1 || got[0].Key != chat.Key {
+		t.Fatalf("Under(realDir) = %+v", got)
+	}
+	if got := tr.Under(filepath.Join(linkDir, "proj")); len(got) != 1 || got[0].Key != chat.Key {
+		t.Fatalf("Under(linkDir/proj) = %+v", got)
+	}
+}

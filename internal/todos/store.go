@@ -224,14 +224,30 @@ func (t *Tracker) Count(key string) (Counts, bool) {
 	return n, true
 }
 
+func resolveDir(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		return filepath.Clean(real)
+	}
+	return filepath.Clean(dir)
+}
+
 // Under lists the chats whose folder is dir or inside it, most recently
 // changed first.
 func (t *Tracker) Under(dir string) []Chat {
+	if dir == "" {
+		return nil
+	}
+	want := resolveDir(dir)
+	prefix := strings.TrimSuffix(want, string(filepath.Separator)) + string(filepath.Separator)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var out []Chat
 	for _, c := range t.chats {
-		if dir != "" && (c.Cwd == dir || strings.HasPrefix(c.Cwd, strings.TrimSuffix(dir, "/")+"/")) {
+		cwd := resolveDir(c.Cwd)
+		if cwd != "" && (cwd == want || strings.HasPrefix(cwd, prefix)) {
 			out = append(out, c.clone())
 		}
 	}
