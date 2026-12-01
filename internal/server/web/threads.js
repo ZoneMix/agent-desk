@@ -8,6 +8,7 @@ import { ago, copyText, h, icon, toast } from './dom.js';
 import { popover } from './menus.js';
 import { createPane } from './pane.js';
 import { editInline, editingIn, renameChat, titleOf } from './rename.js';
+import { beginChatDrag, endChatDrag } from './sidebar.js';
 import { GROUPS, agentName, stateInfo } from './threadstate.js';
 
 const byRecent = (a, b) => Date.parse(b.lastActivity || b.createdAt || '') - Date.parse(a.lastActivity || a.createdAt || '');
@@ -75,8 +76,13 @@ export function createThreadsTab(ctx) {
   function row(t) {
     const s = stateInfo(t);
     const open = () => openThread(t.id);
+    const dragAttrs = t.key && ctx.chat(t.key) ? {
+      draggable: 'true',
+      ondragstart: (e) => beginChatDrag(e, t.key, e.currentTarget),
+      ondragend: (e) => endChatDrag(e.currentTarget, ctx.changed),
+    } : {};
     return h('div', {
-      class: `thread-row tone-${s.tone}`, role: 'button', tabindex: '0', title: t.title, onclick: open,
+      class: `thread-row tone-${s.tone}`, role: 'button', tabindex: '0', title: t.title, onclick: open, ...dragAttrs,
       onkeydown: (e) => { if (e.key === 'Enter') open(); },
     },
     h('span', { class: `status-dot tone-${s.tone}` }),
@@ -117,9 +123,13 @@ export function createThreadsTab(ctx) {
 
   function moreMenu(anchor, t) {
     const running = Boolean(t.key && ctx.chat(t.key));
+    const cur = ctx.project();
+    const others = (ctx.projects?.() ?? []).filter((p) => p.id !== cur?.id);
     const items = [
       ...(running ? [{ label: 'Open as a chat', detail: 'In the main view', value: 'chat' }, { label: 'Show in Rex', value: 'reveal' }, { label: 'Rename', value: 'rename' }] : []),
-      { label: 'Copy task', value: 'copy' },
+      ...(running && others.length ? [{ label: 'Move to project', value: 'move' }] : []),
+      ...(running ? [{ label: 'Remove from project', detail: 'Keep running as a chat', value: 'detach' }] : []),
+      ...(t.prompt ? [{ label: 'Copy task', value: 'copy' }] : []),
       ...(running ? [{ divider: true }, { label: 'Stop thread', detail: 'Ends its agent', value: 'stop', danger: true }] : []),
     ];
     popover(anchor, items, (it) => {
@@ -127,6 +137,8 @@ export function createThreadsTab(ctx) {
       if (it.value === 'copy') copyText(t.prompt);
       if (it.value === 'rename') setTimeout(() => renameThread(t), 0); // after the menu closes and gives focus back
       if (it.value === 'reveal') ctx.chatAction(t.key, 'reveal', pane);
+      if (it.value === 'move') setTimeout(() => popover(anchor, others.map((p) => ({ label: p.name, detail: p.dir, value: p.id })), (p) => ctx.adoptChat?.(p.value, t.key), { align: 'right' }), 0);
+      if (it.value === 'detach') act('/api/threads/detach', {}, 'Removed from project.').then(() => closeThread());
       if (it.value === 'stop') act('/api/threads/stop', {}, 'Thread stopped.');
     }, { align: 'right' });
   }

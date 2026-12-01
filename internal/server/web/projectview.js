@@ -71,7 +71,7 @@ export function createProjectView(host) {
   // Width 0 means detached (the chats are showing): keep the last layout.
   new ResizeObserver(() => { if (root.clientWidth) root.classList.toggle('narrow', root.clientWidth < NARROW_PX); }).observe(root);
 
-  const threads = createThreadsTab({ project, chat: host.chat, paneHost, chatAction: host.chatAction, newThread: () => openNewThread(), changed: host.changed });
+  const threads = createThreadsTab({ project, projects: host.projects, adoptChat: host.adoptChat, chat: host.chat, paneHost, chatAction: host.chatAction, newThread: () => openNewThread(), changed: host.changed });
   const graph = createGraphTab({
     project, chat: host.chat, paneHost, changed: host.changed,
     selected: () => threads.openId(), openThread: (id) => openThread(id), focusOrchestrator: () => orch?.focus(),

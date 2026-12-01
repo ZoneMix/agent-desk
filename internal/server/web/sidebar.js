@@ -25,6 +25,30 @@ const ORDER = ['Needs you', 'Projects', 'Front Desk', 'Working', 'Recent', 'Clau
 const has = (text, filter) => !filter || text.toLowerCase().includes(filter.toLowerCase());
 const matches = (c, filter) => has(`${c.title} ${c.project} ${c.cwd} ${c.agent}`, filter);
 
+const DRAG_MIME = 'application/x-agentdesk-chat';
+let draggedKey = null;
+
+export const isDraggingChat = () => Boolean(draggedKey);
+
+export function beginChatDrag(e, key, row) {
+  draggedKey = key;
+  e.dataTransfer?.setData(DRAG_MIME, key);
+  e.dataTransfer?.setData('text/plain', key);
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+  row.classList.add('dragging');
+}
+
+export function endChatDrag(row, onDone) {
+  draggedKey = null;
+  row.classList.remove('dragging');
+  document.querySelectorAll('#list .drop-target').forEach((el) => el.classList.remove('drop-target'));
+  onDone?.();
+}
+
+function dropKey(e) {
+  return e.dataTransfer?.getData(DRAG_MIME) || draggedKey;
+}
+
 function more(items, onPick) {
   return h('button', {
     type: 'button', class: 'row-more', title: 'More',
@@ -32,9 +56,9 @@ function more(items, onPick) {
   }, icon('more', 'icon tiny'));
 }
 
-function rowShell({ key, cls, title, onOpen, iconNode, text, tag, menu }) {
+function rowShell({ key, cls, title, onOpen, iconNode, text, tag, menu, attrs = {} }) {
   return h('div', {
-    class: `row ${cls}`, role: 'button', tabindex: '0', title, 'data-key': key,
+    class: `row ${cls}`, role: 'button', tabindex: '0', title, 'data-key': key, ...attrs,
     onclick: (e) => onOpen(e), onkeydown: (e) => { if (e.key === 'Enter') onOpen(e); },
   }, h('span', { class: 'row-icon' }, iconNode), h('span', { class: 'row-text' }, text), tag, menu);
 }
@@ -42,9 +66,12 @@ function rowShell({ key, cls, title, onOpen, iconNode, text, tag, menu }) {
 function chatRow(c, ctx) {
   const selected = ctx.selected.includes(c.key);
   const needs = groupOf(c) === 'Needs you';
+  const movable = c.kind === 'agent' && !c.frontDesk;
+  const projects = ctx.projects ?? [];
   const items = [
     { label: 'Open', value: 'open' }, { label: 'Open beside', value: 'beside' },
     ...(c.kind === 'agent' ? [{ label: 'Show in Rex', value: 'reveal' }] : []),
+    ...(movable && projects.length ? [{ label: 'Move to project', value: 'move' }] : []),
     { label: 'Rename', value: 'rename' }, { label: 'Reset name', detail: 'Back to the automatic name', value: 'reset-name' },
     { divider: true },
     { label: c.archived ? 'Unarchive' : 'Archive', value: 'archive' },
@@ -63,18 +90,26 @@ function chatRow(c, ctx) {
     if (!selected || e.altKey) ctx.open(c.key, e.altKey);
   };
   titleEl.addEventListener('rename', rename);
+  const attrs = movable ? {
+    draggable: 'true',
+    ondragstart: (e) => beginChatDrag(e, c.key, e.currentTarget),
+    ondragend: (e) => endChatDrag(e.currentTarget, ctx.rerender),
+  } : {};
+  let menuBtn = null;
+  menuBtn = more(items, (it) => {
+    if (it.value === 'rename') setTimeout(renameOnScreen, 0); // after the menu closes and gives focus back (that blur would cancel the edit)
+    else if (it.value === 'reset-name') renameChat(c.key, '');
+    else if (it.value === 'move') setTimeout(() => popover(menuBtn, projects.map((p) => ({ label: p.name, detail: p.dir, value: p.id })), (p) => ctx.adoptChat(p.value, c.key), { align: 'right' }), 0);
+    else ctx.action(c.key, it.value);
+  });
   return rowShell({
-    key: c.key, cls: `${selected ? 'selected' : ''}${needs ? ' needs' : ''}`, title: c.cwd, onOpen,
+    key: c.key, cls: `${selected ? 'selected' : ''}${needs ? ' needs' : ''}`, title: c.cwd, onOpen, attrs,
     iconNode: [agentMark(c.kind === 'desktop' ? 'desktop' : c.agent), needs || c.state === 'working' || shownState(c) === 'waiting' ? h('span', { class: `badge ${shownState(c)}` }) : null],
     text: [titleEl, needs ? h('span', { class: 'row-preview' }, c.prompt?.question || 'Waiting for your answer') : null],
     // A small count of running helpers (subagents) sits before the tag.
     tag: h('span', { class: 'row-tags' }, c.helpers > 0 ? h('span', { class: 'row-helpers', title: `${c.helpers} helper${c.helpers === 1 ? '' : 's'} running` }, icon('helpers', 'icon tiny'), String(c.helpers)) : null,
       h('span', { class: 'row-tag' }, c.project !== c.title ? c.project : ago(c.lastActivity))),
-    menu: more(items, (it) => {
-      if (it.value === 'rename') setTimeout(renameOnScreen, 0); // after the menu closes and gives focus back (that blur would cancel the edit)
-      else if (it.value === 'reset-name') renameChat(c.key, '');
-      else ctx.action(c.key, it.value);
-    }),
+    menu: menuBtn,
   });
 }
 
@@ -128,8 +163,29 @@ function projectRow(p, ctx) {
     { label: 'Project settings', value: 'settings' },
     { label: 'Memory', detail: 'Instructions and notes', value: 'memory' },
   ];
+  const canDrop = (e) => Boolean(draggedKey || e.dataTransfer?.types?.includes(DRAG_MIME));
+  const attrs = {
+    'data-project': p.id,
+    ondragover: (e) => {
+      if (!canDrop(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      e.currentTarget.classList.add('drop-target');
+    },
+    ondragleave: (e) => {
+      if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.classList.remove('drop-target');
+    },
+    ondrop: (e) => {
+      const key = dropKey(e);
+      e.currentTarget.classList.remove('drop-target');
+      if (!key) return;
+      e.preventDefault();
+      draggedKey = null;
+      ctx.adoptChat?.(p.id, key);
+    },
+  };
   return rowShell({
-    cls: `proj${ctx.selectedProject === p.id ? ' selected' : ''}`, title: p.dir, onOpen: () => ctx.openProject(p.id),
+    cls: `proj${ctx.selectedProject === p.id ? ' selected' : ''}`, title: p.dir, onOpen: () => ctx.openProject(p.id), attrs,
     iconNode: [projectMark(p), busy ? h('span', { class: 'badge working' }) : null],
     text: [h('span', { class: 'row-title' }, p.name), h('span', { class: `row-preview quiet${need ? ' urgent' : ''}` }, projectLine(p))],
     tag: need ? h('span', { class: 'row-count' }, String(need)) : h('span', { class: 'row-tag' }, last ? ago(last) : ''),

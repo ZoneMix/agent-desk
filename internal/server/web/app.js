@@ -18,7 +18,7 @@ import { projectMark } from './projicons.js';
 import { apply as applySettings, enableSidebarResize, openSettings, setSidebarHidden, setSidebarSort, sidebarHidden, sidebarSort, zoom as userZoom } from './settings.js';
 import { SORTS, sortId, sortLabel } from './sidebarsort.js';
 import { editingIn, onRename } from './rename.js';
-import { archivedCount, renderSidebar } from './sidebar.js';
+import { archivedCount, isDraggingChat, renderSidebar } from './sidebar.js';
 import { sliding } from './disclose.js';
 import { findStep, openFind } from './find.js';
 import { noteState } from './notify.js';
@@ -74,7 +74,7 @@ function onPhoneChange() {
 const rezoom = () => { fitDensity(); fitPhone(onPhoneChange); };
 
 const projectView = createProjectView({
-  project: projectById, chat: chatByKey,
+  project: projectById, projects: () => projects, chat: chatByKey, adoptChat,
   chatAction: (key, action, pane) => chatAction(key, action, pane),
   changed: () => { renderList(); saveRoute(); },
 });
@@ -95,7 +95,7 @@ function saveRoute() {
 
 let listHeld = null; // a live redraw waiting for a slide to finish
 function renderList(now = false) {
-  if (editingIn(el('list'))) return; // a name is being typed there
+  if (editingIn(el('list')) || isDraggingChat()) return; // a name is being typed or a row is dragged there
   if (!now && sliding()) {
     clearTimeout(listHeld);
     listHeld = setTimeout(() => renderList(), LIST_WAIT_MS);
@@ -107,7 +107,7 @@ function renderList(now = false) {
     selected: inProject ? [] : panes.map((p) => p.key()).filter(Boolean),
     selectedProject: inProject ? projectView.id() : null,
     selectedThread: inProject ? projectView.threadId() : null,
-    open, action: chatAction, openProject, openThread, newProject, projectAction, rerender: () => renderList(true),
+    open, action: chatAction, openProject, openThread, newProject, projectAction, adoptChat, rerender: () => renderList(true),
   });
   const n = archivedCount(chats);
   el('archived-toggle').replaceChildren(icon('archive', 'icon tiny'), h('span', {}, showArchived ? `Hide archived (${n})` : `${n} archived`));
@@ -195,6 +195,16 @@ const openThread = (projectId, threadId) => openProject(projectId, threadId);
 function newProject() {
   setDrawer(false);
   newProjectDialog((id) => openProject(id));
+}
+
+async function adoptChat(projectId, key) {
+  const p = projectById(projectId);
+  try {
+    await post('/api/projects/adopt', { project: projectId, key });
+    toast(p ? `Moved to ${p.name}.` : 'Moved to project.');
+  } catch (err) {
+    toast(err.message, 'error');
+  }
 }
 
 async function projectAction(id, action) {
