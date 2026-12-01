@@ -9,11 +9,13 @@ import (
 	"strconv"
 	"strings"
 
+	"agentdesk/internal/acp"
 	"agentdesk/internal/agents"
 	"agentdesk/internal/doctor"
 	"agentdesk/internal/projects"
 	"agentdesk/internal/screen"
 	"agentdesk/internal/store"
+	"agentdesk/internal/worktree"
 )
 
 const (
@@ -47,8 +49,11 @@ type request struct {
 	Route    string        `json:"route"`
 	Detail   doctor.Detail `json:"detail"`
 	Build    string        `json:"build"`
-	Enabled  bool          `json:"enabled"`
-	Rows     int           `json:"rows"`
+	Enabled   bool          `json:"enabled"`
+	Rows      int           `json:"rows"`
+	Transport string        `json:"transport"`
+	Worktree  bool          `json:"worktree"`
+	Label     string        `json:"label"`
 }
 
 type httpError struct {
@@ -82,6 +87,7 @@ func (s *Server) routes() map[string]func(*http.Request, request) (any, error) {
 func (s *Server) baseRoutes() map[string]func(*http.Request, request) (any, error) {
 	return map[string]func(*http.Request, request) (any, error){
 		"GET /api/messages":     s.messages,
+		"GET /api/diff":         s.diffFor,
 		"GET /api/slash":        s.slash,
 		"GET /api/usage":        s.usage,
 		"GET /api/context":      s.contextUse,
@@ -127,7 +133,11 @@ func (s *Server) messages(r *http.Request, _ request) (any, error) {
 }
 
 func (s *Server) slash(r *http.Request, _ request) (any, error) {
-	a, err := s.agent(r.URL.Query().Get("key"))
+	key := r.URL.Query().Get("key")
+	if isACPKey(key) {
+		return s.slashACP(key)
+	}
+	a, err := s.agent(key)
 	if err != nil {
 		return nil, err
 	}
@@ -154,6 +164,9 @@ func withContextSkills(items []store.Slash, dir, model string) []store.Slash {
 }
 
 func (s *Server) send(r *http.Request, q request) (any, error) {
+	if isACPKey(q.Key) {
+		return s.sendACP(r, q)
+	}
 	a, err := s.agent(q.Key)
 	if err != nil {
 		return nil, err
@@ -176,6 +189,9 @@ func (s *Server) send(r *http.Request, q request) (any, error) {
 func (s *Server) answer(r *http.Request, q request) (any, error) {
 	if s.bearer(r) {
 		return nil, fail(http.StatusForbidden, "prompts are answered only from the Agent Desk app")
+	}
+	if isACPKey(q.Key) {
+		return s.answerACP(r, q)
 	}
 	a, err := s.agent(q.Key)
 	if err != nil {
@@ -206,6 +222,9 @@ func (s *Server) key(r *http.Request, q request) (any, error) {
 	if q.Name == "shift+tab" && s.bearer(r) {
 		return nil, fail(http.StatusForbidden, modesAppOnly)
 	}
+	if isACPKey(q.Key) {
+		return s.keyACP(r, q)
+	}
 	a, err := s.agent(q.Key)
 	if err != nil {
 		return nil, err
@@ -219,6 +238,9 @@ func (s *Server) key(r *http.Request, q request) (any, error) {
 // agents.SetModel): a typed /model X would save X as the person's default.
 func (s *Server) chatSetting(what string, valid func(string) bool, set func(agents.Agent, string) error) func(*http.Request, request) (any, error) {
 	return func(r *http.Request, q request) (any, error) {
+		if isACPKey(q.Key) {
+			return s.chatSettingACP(r, q, what)
+		}
 		a, err := s.agent(q.Key)
 		if err != nil {
 			return nil, err
@@ -276,6 +298,9 @@ func (s *Server) mode(r *http.Request, q request) (any, error) {
 	if s.bearer(r) {
 		return nil, fail(http.StatusForbidden, modesAppOnly)
 	}
+	if isACPKey(q.Key) {
+		return s.modeACP(r, q)
+	}
 	if q.Value == bypassMode {
 		return s.bypass(r, q)
 	}
@@ -298,10 +323,18 @@ func (s *Server) mode(r *http.Request, q request) (any, error) {
 }
 
 func (s *Server) archive(_ *http.Request, q request) (any, error) {
-	if q.Stop && isAgentKey(q.Key) {
-		if a, err := s.agent(q.Key); err == nil {
-			if err := agents.Stop(a); err != nil {
-				return nil, err
+	if q.Stop {
+		if isACPKey(q.Key) {
+			if m := s.engine.acpManager(); m != nil {
+				if err := m.Stop(q.Key); err != nil && !errors.Is(err, acp.ErrNotFound) {
+					return nil, err
+				}
+			}
+		} else if isAgentKey(q.Key) {
+			if a, err := s.agent(q.Key); err == nil {
+				if err := agents.Stop(a); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
@@ -310,6 +343,9 @@ func (s *Server) archive(_ *http.Request, q request) (any, error) {
 }
 
 func (s *Server) stop(_ *http.Request, q request) (any, error) {
+	if isACPKey(q.Key) {
+		return s.stopACP(q.Key)
+	}
 	a, err := s.agent(q.Key)
 	if err != nil {
 		return nil, err
@@ -334,22 +370,59 @@ func (s *Server) focus(_ *http.Request, q request) (any, error) {
 }
 
 func (s *Server) newAgent(r *http.Request, q request) (any, error) {
-	if !newAgents[q.Agent] {
+	if q.Transport != "" && q.Transport != "rex" && q.Transport != "acp" {
+		return nil, fail(http.StatusBadRequest, "transport must be rex or acp")
+	}
+	if q.Transport == "acp" {
+		if m := s.engine.acpManager(); m == nil || !m.Supports(q.Agent) {
+			return nil, fail(http.StatusBadRequest, "agent does not support ACP: "+q.Agent)
+		}
+	} else if !newAgents[q.Agent] {
 		return nil, fail(http.StatusBadRequest, "agent must be claude, grok or agy")
+	}
+	if q.Bypass && (q.Confirm != bypassConfirm || s.bearer(r)) {
+		return nil, fail(http.StatusForbidden, "bypass mode starts only from the Agent Desk app, confirmed")
 	}
 	dir, err := insideHome(q.Dir)
 	if err != nil {
 		return nil, fail(http.StatusBadRequest, err.Error())
 	}
-	defer s.engine.Poke()
-	if q.Bypass {
-		if q.Confirm != bypassConfirm || s.bearer(r) {
-			return nil, fail(http.StatusForbidden, "bypass mode starts only from the Agent Desk app, confirmed")
+	wtBranch := ""
+	if q.Worktree {
+		label := strings.TrimSpace(q.Label)
+		if label == "" {
+			label = q.Agent
 		}
-		_, err := agents.Launch(filepath.Base(dir), q.Agent, dir, newArgv(q.Agent, true))
-		return ok(err)
+		wt, err := worktree.Create(dir, label)
+		if err != nil {
+			return nil, fail(http.StatusBadRequest, err.Error())
+		}
+		dir, wtBranch = wt.Path, wt.Branch
 	}
-	return ok(agents.Open(dir, q.Agent, ""))
+	if q.Transport == "acp" {
+		return s.newACP(r, q, dir, wtBranch)
+	}
+	return s.newRexAgent(q, dir, wtBranch)
+}
+
+func (s *Server) newRexAgent(q request, dir, wtBranch string) (any, error) {
+	defer s.engine.Poke()
+	var err error
+	if q.Bypass {
+		_, err = agents.Launch(filepath.Base(dir), q.Agent, dir, newArgv(q.Agent, true))
+	} else {
+		err = agents.Open(dir, q.Agent, "")
+	}
+	if err != nil {
+		if wtBranch != "" {
+			_ = worktree.Remove(dir)
+		}
+		return nil, fail(http.StatusConflict, err.Error())
+	}
+	if wtBranch != "" {
+		return map[string]any{"ok": true, "worktree": wtBranch}, nil
+	}
+	return map[string]bool{"ok": true}, nil
 }
 
 func ok(err error) (any, error) {

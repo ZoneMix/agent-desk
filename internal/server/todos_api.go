@@ -50,7 +50,21 @@ const (
 var (
 	blockID   = regexp.MustCompile(`^block:[0-9a-f-]{8,64}$`)
 	sessionID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
+	chatKeyID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 )
+
+func validTodoChatKey(chat string) bool {
+	if len(chat) > maxChatKey || strings.Contains(chat, "..") {
+		return false
+	}
+	if id, ok := strings.CutPrefix(chat, "acp:"); ok {
+		return chatKeyID.MatchString(id)
+	}
+	if id, ok := strings.CutPrefix(chat, "agent:"); ok {
+		return chatKeyID.MatchString(id)
+	}
+	return false
+}
 
 func (s *Server) todoRoutes() map[string]func(*http.Request, todoRequest) (any, error) {
 	return map[string]func(*http.Request, todoRequest) (any, error){
@@ -80,10 +94,24 @@ func todoFail(err error) error {
 // a running chat (rereading its transcript first), or as given.
 func (s *Server) chatOf(key, chat string) (string, error) {
 	if key == "" {
-		if !strings.HasPrefix(chat, "agent:") {
+		if !validTodoChatKey(chat) {
 			return "", fail(http.StatusBadRequest, "no chat given")
 		}
 		return chat, nil
+	}
+	if isACPKey(key) {
+		if !validTodoChatKey(key) {
+			return "", fail(http.StatusBadRequest, "bad chat key")
+		}
+		if m := s.engine.acpManager(); m != nil {
+			if _, ok := m.Get(key); ok {
+				return key, nil
+			}
+		}
+		if _, known := s.engine.requests.tracker.Chat(key); known {
+			return key, nil
+		}
+		return "", fail(http.StatusNotFound, "that agent is not running any more")
 	}
 	a, ok := s.engine.freshRequests(key)
 	if !ok {
@@ -154,6 +182,13 @@ func (s *Server) todoProject(r *http.Request, _ todoRequest) (any, error) {
 		e.mu.Lock()
 		v.Live = e.liveKeyLocked(c.Key)
 		e.mu.Unlock()
+		if v.Live == "" && isACPKey(c.Key) {
+			if m := e.acpManager(); m != nil {
+				if _, ok := m.Get(c.Key); ok {
+					v.Live = c.Key
+				}
+			}
+		}
 		total = todos.Counts{Open: total.Open + v.Counts.Open, Doing: total.Doing + v.Counts.Doing, Done: total.Done + v.Counts.Done, Total: total.Total + v.Counts.Total}
 		chats = append(chats, v)
 	}

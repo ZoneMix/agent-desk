@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"agentdesk/internal/acp"
 	"agentdesk/internal/agents"
 	"agentdesk/internal/desktop"
 	"agentdesk/internal/doctor"
@@ -35,6 +36,7 @@ type Event struct {
 // Engine keeps the live picture of agents, transcripts and prompts.
 type Engine struct {
 	mu           sync.Mutex
+	acp          *acp.Manager
 	agents       []agents.Agent
 	agentErr     string
 	sessions     []desktop.Session
@@ -136,6 +138,7 @@ func NewEngine(hub *live.Hub) *Engine {
 	if e.requests, reqErr = newRequestState(); reqErr != "" {
 		e.agentErr = reqErr
 	}
+	e.acp = acp.NewManager(e.onACPChange, buildACPMCPServers)
 	return e
 }
 
@@ -294,6 +297,7 @@ func (e *Engine) effortFor(key string, t transcript.Transcript) string {
 
 // Run follows events until ctx ends.
 func (e *Engine) Run(ctx context.Context) {
+	defer e.shutdownACP()
 	e.loadAgents()
 	e.loadDesktop()
 	fallback := time.NewTicker(fallbackRefresh)
@@ -455,11 +459,15 @@ func (e *Engine) onFile(path string) {
 	}
 	e.mu.Unlock()
 	for _, key := range changed {
-		e.broadcast("chat", map[string]string{"key": key})
+		e.broadcastChat(key)
 	}
 	if len(changed) > 0 {
 		e.publish()
 	}
+}
+
+func (e *Engine) broadcastChat(key string) {
+	e.broadcast("chat", map[string]string{"key": key})
 }
 
 func (e *Engine) agentLocked(key string) *agents.Agent {
@@ -556,6 +564,10 @@ func (e *Engine) applyAgyFooterLocked(key string, f screen.AgyFooter) {
 
 // State is everything the sidebar and headers need.
 func (e *Engine) State() map[string]any {
+	var acpSnaps []acp.Snapshot
+	if m := e.acpManager(); m != nil {
+		acpSnaps = m.List()
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	var chats []ChatView
@@ -596,11 +608,18 @@ func (e *Engine) State() map[string]any {
 		}
 		chats = append(chats, dv)
 	}
+	for _, snap := range acpSnaps {
+		_, archived := e.archive[snap.Key]
+		chats = append(chats, acpView(snap, archived, e.titles[snap.Key], e.queue.items(snap.Key), e.acpRequestCountLocked(snap.Key)))
+	}
 	sort.SliceStable(chats, func(i, j int) bool { return chats[i].LastActivity > chats[j].LastActivity })
 	return map[string]any{"chats": chats, "projects": e.projectViewsLocked(), "error": e.agentErr, "build": e.doctor.Build()}
 }
 
 func (e *Engine) Messages(key string) (map[string]any, bool) {
+	if isACPKey(key) {
+		return e.acpMessages(key)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	t, ok := e.scripts[key]
@@ -623,6 +642,9 @@ const historyStep = 400
 // Earlier keeps more of a chat's history from now on and returns its
 // messages with the earlier ones in front.
 func (e *Engine) Earlier(key string) (map[string]any, bool) {
+	if isACPKey(key) {
+		return e.acpMessages(key)
+	}
 	e.mu.Lock()
 	path := e.paths[key]
 	kind := "claude"

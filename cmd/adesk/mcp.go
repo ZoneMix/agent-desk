@@ -229,6 +229,11 @@ func mcpBaseBody(chatKey, blockID, op string) map[string]any {
 	if blockID != "" {
 		body["block"] = blockID
 	}
+	if chatKey == "" && blockID == "" {
+		if cwd := strings.TrimSpace(os.Getenv("AGENTDESK_CWD")); cwd != "" {
+			body["cwd"] = cwd
+		}
+	}
 	return body
 }
 

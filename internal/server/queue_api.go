@@ -39,7 +39,7 @@ func (s *Server) queueRoutes() map[string]func(*http.Request, queueRequest) (any
 }
 
 func queueKey(key string) error {
-	if !isAgentKey(key) || len(key) > maxChatKey {
+	if (!isAgentKey(key) && !isACPKey(key)) || len(key) > maxChatKey || strings.ContainsAny(key, "\n\r\t") {
 		return fail(http.StatusBadRequest, "not an agent")
 	}
 	return nil
@@ -82,12 +82,20 @@ func (s *Server) queueAdd(r *http.Request, q queueRequest) (any, error) {
 	if err := messageText(q.Text); err != nil {
 		return nil, err
 	}
-	a, running := s.engine.Agent(q.Key)
-	if !running {
-		return nil, fail(http.StatusNotFound, "that agent is not running any more")
+	var target *agents.Agent
+	if isACPKey(q.Key) {
+		if _, err := s.acpSession(q.Key); err != nil {
+			return nil, err
+		}
+	} else {
+		a, running := s.engine.Agent(q.Key)
+		if !running {
+			return nil, fail(http.StatusNotFound, "that agent is not running any more")
+		}
+		target = &a
 	}
 	// The engine types it later, so the same rule as a send applies now.
-	if err := s.refuseCommand(r, &a, q.Key, q.Text); err != nil {
+	if err := s.refuseCommand(r, target, q.Key, q.Text); err != nil {
 		return nil, err
 	}
 	item, err := s.engine.queue.add(q.Key, q.Text)

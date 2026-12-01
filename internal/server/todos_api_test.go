@@ -262,6 +262,15 @@ func TestHookMultiAgentAgyAndGrok(t *testing.T) {
 	if status != http.StatusOK || len(out) != 0 {
 		t.Fatalf("agy mid-turn prompt should return {}: %d %v", status, out)
 	}
+	// Background/subagent wakeup with invocationNum == 1 repeating the newest
+	// prompt must return {} and never create a duplicate request.
+	status, out = agyCall(map[string]any{"event": "prompt", "prompt": "Ship the fix", "invocationNum": 1})
+	if status != http.StatusOK || len(out) != 0 {
+		t.Fatalf("agy wakeup invocationNum=1 with same prompt should return {}: %d %v", status, out)
+	}
+	if got := env.eng.requests.tracker.Items("agent:" + agySess); len(got) != 1 {
+		t.Fatalf("agy wakeup created duplicate request: %+v", got)
+	}
 	// Stop with non-NO_TOOL_CALL termination reason must not block.
 	status, out = agyCall(map[string]any{"event": "stop", "terminationReason": "USER_CANCELED"})
 	if status != http.StatusOK || len(out) != 0 {

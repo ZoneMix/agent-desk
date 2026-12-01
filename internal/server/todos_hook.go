@@ -11,25 +11,66 @@ import (
 	"agentdesk/internal/transcript"
 )
 
-// todoAgent is adesk's `todo` command: an agent reading and updating its own
-// chat's requests. The chat is the pane the command runs in (REX_BLOCK), and
-// must be a running agent; requests of other chats are out of reach.
+func cleanDir(dir string) string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		return filepath.Clean(real)
+	}
+	return filepath.Clean(dir)
+}
+
+func (s *Server) resolveAgentTodoChat(q todoRequest) (string, error) {
+	if chat := strings.TrimSpace(q.Chat); chat != "" {
+		if !validTodoChatKey(chat) {
+			return "", fail(http.StatusBadRequest, "invalid chat key")
+		}
+		if isAgentKey(chat) {
+			if a, ok := s.engine.freshRequests(chat); ok {
+				return a.ArchiveKey(), nil
+			}
+		}
+		return chat, nil
+	}
+	if q.Block != "" {
+		if !blockID.MatchString(q.Block) {
+			return "", fail(http.StatusBadRequest, "run adesk todo from an agent in a Rex pane (REX_BLOCK is not set)")
+		}
+		a, ok := s.engine.freshRequests("agent:" + q.Block)
+		if !ok {
+			return "", fail(http.StatusNotFound, "this pane is not an agent chat Agent Desk knows")
+		}
+		return a.ArchiveKey(), nil
+	}
+	if want := cleanDir(q.Cwd); want != "" {
+		if m := s.engine.acpManager(); m != nil {
+			for _, snap := range m.List() {
+				if cleanDir(snap.Cwd) == want {
+					return snap.Key, nil
+				}
+			}
+		}
+		return "", fail(http.StatusNotFound, "no live ACP chat in this folder")
+	}
+	return "", fail(http.StatusBadRequest, "run adesk todo from an agent in a Rex pane (REX_BLOCK is not set)")
+}
+
+// todoAgent is adesk's `todo` command and MCP server route: an agent reading
+// and updating its own chat's requests, identified by chat key, Rex block, or
+// live ACP session folder.
 func (s *Server) todoAgent(r *http.Request, q todoRequest) (any, error) {
 	if !s.bearer(r) {
 		return nil, fail(http.StatusForbidden, agentOnly)
 	}
-	if !blockID.MatchString(q.Block) {
-		return nil, fail(http.StatusBadRequest, "run adesk todo from an agent in a Rex pane (REX_BLOCK is not set)")
+	chat, err := s.resolveAgentTodoChat(q)
+	if err != nil {
+		return nil, err
 	}
-	a, ok := s.engine.freshRequests("agent:" + q.Block)
-	if !ok {
-		return nil, fail(http.StatusNotFound, "this pane is not an agent chat Agent Desk knows")
-	}
-	chat := a.ArchiveKey()
 	tr := s.engine.requests.tracker
 	now := time.Now()
 	var it todos.Owned
-	var err error
 	switch q.Op {
 	case "list":
 		return s.chatRequests(chat), nil
@@ -133,9 +174,10 @@ func (s *Server) todoHook(r *http.Request, q todoRequest) (any, error) {
 func (s *Server) hookPrompt(chat, agent string, q todoRequest) (any, error) {
 	tr := s.engine.requests.tracker
 	text := hookPromptText(q.Prompt)
-	// agy fires PreInvocation before every model step inside a turn; ignore
-	// mid-turn steps unless a genuinely new prompt arrived.
-	if agent == transcript.AgyAgent && q.InvocationNum > 1 && (text == "" || tr.Newest(chat, text) != nil) {
+	// agy fires PreInvocation on every model step and on background/subagent
+	// wakeups where lastUserInput repeats the previous prompt; skip when the
+	// prompt is already the chat's newest request or a mid-turn empty step.
+	if agent == transcript.AgyAgent && ((text != "" && tr.Newest(chat, text) != nil) || (q.InvocationNum > 1 && text == "")) {
 		return hookEmpty(agent), nil
 	}
 	now := time.Now()

@@ -3,6 +3,7 @@ package server
 import (
 	"time"
 
+	"agentdesk/internal/acp"
 	"agentdesk/internal/agents"
 	"agentdesk/internal/desktop"
 	"agentdesk/internal/screen"
@@ -40,7 +41,10 @@ type ChatView struct {
 	Helpers      int               `json:"helpers,omitempty"`    // subagents running now
 	Queue        []store.QueueItem `json:"queue,omitempty"`      // messages waiting for the agent, oldest first
 	Tasks        int               `json:"tasks,omitempty"`      // background shells, monitors and workflows running now
-	Requests     *reqCounts        `json:"requests,omitempty"`   // the person's requests and their progress
+	Requests       *reqCounts         `json:"requests,omitempty"`   // the person's requests and their progress
+	Transport      string             `json:"transport,omitempty"`
+	WorktreeBranch string             `json:"worktreeBranch,omitempty"`
+	ConfigOptions  []acp.ConfigOption `json:"configOptions,omitempty"`
 }
 
 type PromptView struct {

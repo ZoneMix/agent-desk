@@ -8,6 +8,7 @@ import (
 
 	"agentdesk/internal/agents"
 	"agentdesk/internal/projects"
+	"agentdesk/internal/worktree"
 )
 
 const (
@@ -33,6 +34,7 @@ type projectRequest struct {
 	Confirm  string   `json:"confirm"`
 	Dormant  bool     `json:"dormant"`
 	Brief    string   `json:"brief"`
+	Worktree bool     `json:"worktree"`
 	Key      string   `json:"key"` // a chat's key, for /api/projects/adopt
 	// Project settings and memory (projsettings_api.go).
 	Settings *projects.Patch `json:"settings"`
@@ -108,8 +110,27 @@ func (s *Server) newThread(r *http.Request, q projectRequest) (any, error) {
 		}
 	}
 	t := &projects.Thread{Title: strings.TrimSpace(q.Title), Prompt: q.Prompt, Agent: agent, Model: q.Model, Effort: q.Effort, Parent: q.Parent, After: after, Bypass: q.Bypass}
+	wtPath := ""
+	if q.Worktree {
+		if err := projects.Validate(t); err != nil {
+			return nil, fail(http.StatusBadRequest, err.Error())
+		}
+		projDir, ok := s.engine.projectDir(q.Project)
+		if !ok {
+			return nil, fail(http.StatusBadRequest, "no such project")
+		}
+		wt, err := worktree.Create(projDir, t.Title)
+		if err != nil {
+			return nil, fail(http.StatusBadRequest, err.Error())
+		}
+		wtPath = wt.Path
+		t.Dir = wtPath
+	}
 	t, err := s.engine.CreateThread(q.Project, t)
 	if err != nil {
+		if wtPath != "" {
+			_ = worktree.Remove(wtPath)
+		}
 		return nil, fail(http.StatusBadRequest, err.Error())
 	}
 	return map[string]string{"thread": t.ID}, nil

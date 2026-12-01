@@ -58,6 +58,10 @@ func serve() error {
 		return err
 	}
 	engine := server.NewEngine(hub)
+	defer func() {
+		cancel()
+		engine.Shutdown()
+	}()
 	go engine.Run(ctx)
 	srv := server.New(engine, tok, server.Port())
 	httpSrv := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second}

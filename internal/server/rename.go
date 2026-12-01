@@ -13,10 +13,20 @@ import (
 func (s *Server) rename(_ *http.Request, q request) (any, error) {
 	title := store.CleanTitle(q.Title)
 	e := s.engine
+	acpExists := false
+	if isACPKey(q.Key) {
+		if m := e.acpManager(); m != nil {
+			_, acpExists = m.Get(q.Key)
+		}
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	stable := ""
 	switch {
+	case isACPKey(q.Key):
+		if acpExists {
+			stable = q.Key
+		}
 	case strings.HasPrefix(q.Key, "desktop:"):
 		// Only a session the sidebar lists: any other key would add a
 		// name for nothing to titles.json.

@@ -46,6 +46,9 @@ func (s *Server) bypass(r *http.Request, q request) (any, error) {
 	if s.bearer(r) {
 		return nil, fail(http.StatusForbidden, "bypass mode is switched on only from the Agent Desk app")
 	}
+	if isACPKey(q.Key) {
+		return nil, fail(http.StatusBadRequest, acpBypassStartOnly)
+	}
 	if q.Confirm != bypassConfirm {
 		return nil, fail(http.StatusBadRequest, "confirm bypass mode first")
 	}

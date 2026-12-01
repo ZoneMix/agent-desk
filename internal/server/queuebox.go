@@ -25,7 +25,7 @@ type importItem struct {
 // boxKey checks a chat key for a draft: an agent's chat (live, or one a
 // page still remembers), a Claude Desktop session, or a closed thread.
 func boxKey(key string) error {
-	ok := strings.HasPrefix(key, "agent:") || strings.HasPrefix(key, "desktop:") || strings.HasPrefix(key, closedKeyPrefix)
+	ok := strings.HasPrefix(key, "agent:") || strings.HasPrefix(key, "desktop:") || strings.HasPrefix(key, closedKeyPrefix) || isACPKey(key)
 	if !ok || len(key) > maxChatKey || strings.ContainsAny(key, "\n\r\t") {
 		return fail(http.StatusBadRequest, "not a chat")
 	}
@@ -112,7 +112,7 @@ func (o *outbox) importBox(key, text string, chips []store.Chip, queue []importI
 		return res, fail(http.StatusRequestEntityTooLarge, "that draft is too long to keep")
 	}
 	for _, q := range queue {
-		if !isAgentKey(key) {
+		if !isAgentKey(key) && !isACPKey(key) {
 			return res, fail(http.StatusBadRequest, "only an agent's chat has a queue")
 		}
 		if !pageItemID.MatchString(q.ID) || strings.TrimSpace(q.Text) == "" || len(q.Text) > maxMessage || q.Seen < 0 {

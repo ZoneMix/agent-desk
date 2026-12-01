@@ -285,7 +285,7 @@ func (e *Engine) schedule() {
 					t.StartedAt, changed = time.Now().UTC(), true
 					starts = append(starts, threadLaunch{
 						projectID: p.ID, threadID: t.ID, session: p.Session(),
-						window: threadWindow(t), dir: p.Dir, argv: threadArgv(p, t),
+						window: threadWindow(t), dir: t.WorkDir(p), argv: threadArgv(p, t),
 					})
 					room--
 				}

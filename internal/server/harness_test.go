@@ -77,10 +77,10 @@ func newTestEnv(t *testing.T) *testEnv {
 		t.Fatal(err)
 	}
 	env := &testEnv{t: t, home: home}
-	// Drain background engine goroutines before t.Setenv restores HOME and REX_BIN_DIR.
+	// Drain ACP sessions and background engine goroutines before t.Setenv restores HOME and REX_BIN_DIR.
 	t.Cleanup(func() {
 		if env.eng != nil {
-			env.eng.WaitBackground()
+			env.eng.Shutdown()
 		}
 	})
 	env.restart()
@@ -90,7 +90,7 @@ func newTestEnv(t *testing.T) *testEnv {
 // restart builds a fresh engine and server over the same home, as after a relaunch.
 func (env *testEnv) restart() {
 	if env.eng != nil {
-		env.eng.WaitBackground()
+		env.eng.Shutdown()
 	}
 	env.eng = NewEngine(nil)
 	env.srv = New(env.eng, testToken, testPort)
