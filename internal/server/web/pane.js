@@ -157,7 +157,8 @@ export function createPane(host, opts = {}) {
   }
 
   const chat = () => (key ? host.chat(key) : null);
-  const isAgent = () => key?.startsWith('agent:');
+  const isAgent = () => chat()?.kind === 'agent' || Boolean(key?.startsWith('agent:') || key?.startsWith('acp:'));
+  const isAcp = () => chat()?.transport === 'acp' || Boolean(key?.startsWith('acp:'));
   const near = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < STICK_PX;
 
   async function act(path, body, done) {
@@ -199,7 +200,7 @@ export function createPane(host, opts = {}) {
   function moreMenu(anchor) {
     const c = chat();
     const items = [
-      ...(isAgent() ? [
+      ...(isAgent() && !isAcp() ? [
         ...(host.openPanel ? [{ label: 'Live Rex view', value: 'live-rex' }] : []),
         { label: 'Show in Rex', value: 'reveal' },
       ] : []),
@@ -236,16 +237,20 @@ export function createPane(host, opts = {}) {
         ...(extra.length ? [h('div', { class: 'head-side' }, extra)] : []));
       return;
     }
+    const shortBranch = (b) => b.replace(/^agentdesk\//, '');
     const controls = c.kind === 'agent'
       ? [modelChip(c, (e) => modelMenu(e.currentTarget)), effortChip(c, (e) => effortMenu(e.currentTarget)), modeChip(c, (e) => modeMenu(e.currentTarget), 'head-mode')].filter(Boolean)
       : [h('span', { class: 'sub' }, 'Claude Desktop, read-only')];
     header.replaceChildren(
       h('div', { class: 'head-main' }, h('h1', { title: canRename() ? `${c.cwd}\nDouble-click to rename` : c.cwd, ondblclick: canRename() ? startRename : null }, opts.title?.(c) ?? titleOf(c)),
-        h('div', { class: 'head-sub' }, controls, h('span', { class: 'sub' }, opts.subtitle?.(c) ?? c.project))),
-      // Helpers, state, the side panel (terminal, browser, helpers), then the menu.
+        h('div', { class: 'head-sub' }, controls,
+          c.worktreeBranch ? h('span', { class: 'tag-pill tag-wt', title: `Git worktree branch: ${c.worktreeBranch}` }, `Worktree: ${shortBranch(c.worktreeBranch)}`) : null,
+          h('span', { class: 'sub' }, opts.subtitle?.(c) ?? c.project))),
+      // Helpers, tasks, ACP badge, state, the side panel, then the menu.
       h('div', { class: 'head-side' },
         helperChip(c),
         taskChip(c, () => host.openPanel?.(api, 'tasks')),
+        c.transport === 'acp' ? h('span', { class: 'tag-pill tag-acp', title: 'Native ACP session' }, 'ACP') : null,
         c.kind === 'agent' ? statePill(c) : null,
         extra,
         h('button', { type: 'button', class: 'icon-btn', title: 'More', onclick: (e) => moreMenu(e.currentTarget) }, icon('more')),
@@ -524,7 +529,7 @@ export function createPane(host, opts = {}) {
       clearTimeout(held);
       memory.flush();
       memory.destroy();
-      jump.destroy();
+      jumpEnd.destroy();
       outbox.destroy();
       window.removeEventListener(TOOLPREFS_EVENT, onToolPrefs);
       scrollerRO.disconnect();

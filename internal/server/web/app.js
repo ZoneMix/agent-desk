@@ -276,6 +276,22 @@ function connect() {
   events.addEventListener('error', () => el('conn').classList.remove('live'));
 }
 
+function syncNewDialog(resetTransport = false) {
+  const form = el('new-form');
+  const agent = new FormData(form).get('agent') || 'claude';
+  const supportsAcp = agent === 'grok' || agent === 'agy';
+  el('new-transport-row').hidden = !supportsAcp;
+  if (supportsAcp && resetTransport) {
+    const acp = form.querySelector('input[name="transport"][value="acp"]');
+    if (acp) acp.checked = true;
+  }
+  const transport = new FormData(form).get('transport') || 'acp';
+  const useAcp = supportsAcp && transport === 'acp';
+  el('new-note').textContent = useAcp
+    ? 'Runs natively over ACP inside Agent Desk with no Rex tab required.'
+    : 'It starts in its own Rex session, named after the folder.';
+}
+
 async function newSession() {
   setDrawer(false);
   try {
@@ -284,8 +300,10 @@ async function newSession() {
   } catch (err) {
     toast(err.message, 'error');
   }
+  el('new-worktree').checked = false;
   el('new-bypass').checked = false; // bypass is never carried over
   el('new-bypass-warn').hidden = true;
+  syncNewDialog(true);
   el('new-dialog').showModal();
   el('new-dir').focus();
 }
@@ -293,11 +311,25 @@ async function newSession() {
 async function startSession(e) {
   e.preventDefault();
   const dir = el('new-dir').value.trim();
-  const agent = new FormData(el('new-form')).get('agent');
+  const form = new FormData(el('new-form'));
+  const agent = form.get('agent');
+  const supportsAcp = agent === 'grok' || agent === 'agy';
+  const payload = {
+    dir,
+    agent,
+    worktree: el('new-worktree').checked,
+    ...(supportsAcp ? { transport: form.get('transport') || 'acp' } : {}),
+    ...(el('new-bypass').checked ? { bypass: true, confirm: 'bypass' } : {}),
+  };
   try {
-    await post('/api/new', { dir, agent, ...(el('new-bypass').checked ? { bypass: true, confirm: 'bypass' } : {}) });
+    const out = await post('/api/new', payload);
     el('new-dialog').close();
-    toast('Starting. It appears in the list once it is ready.');
+    if (out?.key) {
+      open(out.key);
+      toast(out.worktree ? `Started on worktree ${out.worktree}.` : 'Session started.');
+    } else {
+      toast('Starting. It appears in the list once it is ready.');
+    }
   } catch (err) {
     toast(err.message, 'error');
   }
@@ -425,6 +457,9 @@ function init() {
   el('new-chat').addEventListener('click', newSession);
   el('new-cancel').addEventListener('click', () => el('new-dialog').close());
   el('new-form').addEventListener('submit', startSession);
+  el('new-form').querySelectorAll('input[name="agent"]').forEach((r) => r.addEventListener('change', () => syncNewDialog(true)));
+  el('new-form').querySelectorAll('input[name="transport"]').forEach((r) => r.addEventListener('change', () => syncNewDialog(false)));
+  syncNewDialog(true);
   el('new-bypass').addEventListener('change', (e) => { el('new-bypass-warn').hidden = !e.target.checked; });
   el('archived-toggle').addEventListener('click', () => { showArchived = !showArchived; renderList(); });
   el('search').addEventListener('input', (e) => { filter = e.target.value; renderList(); });

@@ -1,9 +1,10 @@
 // One project: the orchestrator's chat in the middle, and a panel on the
 // right (it slides in and out, and resizes) with the Threads and Graph tabs,
-// and the orchestrator's Rex view, Terminal, Browser (Mac app), Helpers,
-// Tasks and Requests.
+// and the orchestrator's Rex view, Terminal, Diff, Browser (Mac app),
+// Helpers, Tasks and Requests.
 import { post } from './api.js';
 import { createBrowserView } from './browserview.js';
+import { createDiffView } from './diffview.js';
 import { h, icon, toast } from './dom.js';
 import { newThreadDialog } from './dialogs.js';
 import { VIEW_LABELS, tabsFor } from './chatpanel.js';
@@ -59,11 +60,11 @@ export function createProjectView(host) {
 
   const main = h('div', { class: 'project-main' });
   const resizer = h('div', { class: 'panel-resizer', title: 'Drag to resize' });
-  const tabButtons = Object.fromEntries(['threads', 'graph', 'rex', 'terminal', 'browser', 'helpers', 'tasks', 'requests'].map((t) => [t,
+  const tabButtons = Object.fromEntries(['threads', 'graph', 'rex', 'terminal', 'diff', 'browser', 'helpers', 'tasks', 'requests'].map((t) => [t,
     h('button', { type: 'button', class: 'tab', role: 'tab', onclick: () => setTab(t) })]));
   const panelBody = h('div', { class: 'panel-body' });
   const headActions = h('span', { class: 'panel-actions' }); // the shown tab's own buttons
-  const panel = h('aside', { class: 'project-panel', 'aria-label': 'Threads, graph, Rex, terminal, browser, helpers, tasks and requests' }, resizer,
+  const panel = h('aside', { class: 'project-panel', 'aria-label': 'Threads, graph, Rex, terminal, diff, browser, helpers, tasks and requests' }, resizer,
     h('div', { class: 'panel-head' }, h('div', { class: 'tabs', role: 'tablist' }, Object.values(tabButtons)),
       h('span', { class: 'spacer' }), headActions,
       h('button', { type: 'button', class: 'icon-btn', title: 'Hide panel', onclick: () => setOpen(false) }, icon('close'))),
@@ -84,11 +85,12 @@ export function createProjectView(host) {
     terminal: createTermView({ key: orchKeyNow }), browser: createBrowserView({ key: orchKeyNow }),
     helpers: createHelpersView({ key: orchKeyNow }), tasks: createTasksView({ key: orchKeyNow }),
   };
-  // Requests rolls up every chat in the project's folder, orchestrator running or not.
+  // Diff and Requests run against the project's folder, orchestrator running or not.
+  live.diff = createDiffView({ project: () => projectId });
   live.requests = createProjectRequestsView({ project: () => projectId });
   const tabsNow = () => {
     const c = orchKeyNow() ? host.chat(orchKeyNow()) : null;
-    return [...new Set(['threads', 'graph', ...tabsFor(c), 'requests'])];
+    return [...new Set(['threads', 'graph', ...tabsFor(c), 'diff', 'requests'])];
   };
   const tabNow = () => (tabsNow().includes(prefs.tab) ? prefs.tab : 'threads');
 

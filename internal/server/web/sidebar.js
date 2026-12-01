@@ -23,7 +23,7 @@ function groupOf(c) {
 const ORDER = ['Needs you', 'Projects', 'Front Desk', 'Working', 'Recent', 'Claude Desktop', 'Archived'];
 
 const has = (text, filter) => !filter || text.toLowerCase().includes(filter.toLowerCase());
-const matches = (c, filter) => has(`${c.title} ${c.project} ${c.cwd} ${c.agent}`, filter);
+const matches = (c, filter) => has(`${c.title} ${c.project} ${c.cwd} ${c.agent} ${c.transport ?? ''} ${c.worktreeBranch ?? ''}`, filter);
 
 const DRAG_MIME = 'application/x-agentdesk-chat';
 let draggedKey = null;
@@ -68,9 +68,10 @@ function chatRow(c, ctx) {
   const needs = groupOf(c) === 'Needs you';
   const movable = c.kind === 'agent' && !c.frontDesk;
   const projects = ctx.projects ?? [];
+  const acp = c.transport === 'acp';
   const items = [
     { label: 'Open', value: 'open' }, { label: 'Open beside', value: 'beside' },
-    ...(c.kind === 'agent' ? [{ label: 'Live Rex view', value: 'live-rex' }, { label: 'Show in Rex', value: 'reveal' }] : []),
+    ...(c.kind === 'agent' && !acp ? [{ label: 'Live Rex view', value: 'live-rex' }, { label: 'Show in Rex', value: 'reveal' }] : []),
     ...(movable && projects.length ? [{ label: 'Move to project', value: 'move' }] : []),
     { label: 'Rename', value: 'rename' }, { label: 'Reset name', detail: 'Back to the automatic name', value: 'reset-name' },
     { divider: true },
@@ -106,8 +107,11 @@ function chatRow(c, ctx) {
     key: c.key, cls: `${selected ? 'selected' : ''}${needs ? ' needs' : ''}`, title: c.cwd, onOpen, attrs,
     iconNode: [agentMark(c.kind === 'desktop' ? 'desktop' : c.agent), needs || c.state === 'working' || shownState(c) === 'waiting' ? h('span', { class: `badge ${shownState(c)}` }) : null],
     text: [titleEl, needs ? h('span', { class: 'row-preview' }, c.prompt?.question || 'Waiting for your answer') : null],
-    // A small count of running helpers (subagents) sits before the tag.
-    tag: h('span', { class: 'row-tags' }, c.helpers > 0 ? h('span', { class: 'row-helpers', title: `${c.helpers} helper${c.helpers === 1 ? '' : 's'} running` }, icon('helpers', 'icon tiny'), String(c.helpers)) : null,
+    // Small labeled badges (helpers, ACP, Worktree) sit before the project or age tag.
+    tag: h('span', { class: 'row-tags' },
+      c.helpers > 0 ? h('span', { class: 'row-helpers', title: `${c.helpers} helper${c.helpers === 1 ? '' : 's'} running` }, icon('helpers', 'icon tiny'), String(c.helpers)) : null,
+      acp ? h('span', { class: 'tag-pill tag-acp', title: 'Native ACP session' }, 'ACP') : null,
+      c.worktreeBranch ? h('span', { class: 'tag-pill tag-wt', title: `Git worktree: ${c.worktreeBranch}` }, 'Worktree') : null,
       h('span', { class: 'row-tag' }, c.project !== c.title ? c.project : ago(c.lastActivity))),
     menu: menuBtn,
   });

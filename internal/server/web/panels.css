@@ -1,7 +1,7 @@
-/* The side panel for any chat (Rex, Terminal, Browser, Helpers, Tasks; one
-   view or several, stacked or side by side), the live terminal view, the
-   browser's slot, the helpers and tasks lists, a helper's conversation,
-   and the helper and task counts. */
+/* The side panel for any chat (Rex, Terminal, Diff, Browser, Helpers, Tasks;
+   one view or several, stacked or side by side), the live terminal view, the
+   diff view, the browser's slot, the helpers and tasks lists, a helper's
+   conversation, and the helper and task counts. */
 
 /* The panel beside the chat panes. Closed, its column is there but 0 wide,
    so opening and closing can animate the column: the chats give way
@@ -30,7 +30,7 @@
 .pv { display: flex; flex: var(--share, 1) 1 0; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .pv-body { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .pv-body > * { flex: 1; min-height: 0; }
-.project-panel .panel-body > .tv, .project-panel .panel-body > .hv, .project-panel .panel-body > .bv { flex: 1; min-height: 0; }
+.project-panel .panel-body > .tv, .project-panel .panel-body > .hv, .project-panel .panel-body > .bv, .project-panel .panel-body > .dv { flex: 1; min-height: 0; }
 .pv-bar { display: none; }
 .panel-body.multi .pv-bar { display: flex; flex: none; align-items: center; gap: 2px; min-height: 40px; padding: 4px 6px 4px 8px; border-bottom: 1px solid var(--border); background: var(--side); container-type: inline-size; }
 .pv-bar .tabs { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
@@ -116,3 +116,34 @@
 .tk-row { display: flex; align-items: flex-start; gap: 10px; padding: 9px 10px; border-radius: 10px; }
 .tk-row .status-dot { margin-top: 6px; }
 .tk-cmd { display: -webkit-box; overflow: hidden; color: var(--muted); font: 11.5px/1.5 var(--mono); white-space: pre-wrap; word-break: break-all; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+/* Diff: live git summary bar, expandable per-file diffs, explicit +/- lines */
+.dv { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+.dv-head-slot { flex: none; }
+.dv-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--side); font-size: 12px; }
+.dv-branch { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-family: var(--mono); font-weight: 600; }
+.dv-meta { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dv-add { color: var(--done); font-family: var(--mono); font-weight: 600; }
+.dv-del { color: var(--danger); font-family: var(--mono); font-weight: 600; }
+.dv-scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+.dv-file { flex: none; border: 1px solid var(--border); border-radius: 10px; background: var(--raised); overflow: hidden; }
+.dv-head { list-style: none; display: flex; align-items: center; gap: 7px; min-width: 0; padding: 7px 10px; background: var(--side); cursor: pointer; user-select: none; }
+.dv-head::-webkit-details-marker { display: none; }
+.dv-head:hover { background: var(--hover); }
+.dv-chev { flex: none; color: var(--faint); transform: rotate(-90deg); transition: transform var(--dur-fast) var(--ease-out); }
+.dv-file[open] > .dv-head { border-bottom: 1px solid var(--border); }
+.dv-file[open] > .dv-head .dv-chev { transform: none; }
+.dv-status { flex: none; padding: 0 5px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--muted); font-size: 10.5px; font-weight: 600; line-height: 1.55; white-space: nowrap; }
+.dv-status.s-add, .dv-status.s-new { border-color: color-mix(in srgb, var(--done) 40%, var(--border)); background: var(--done-soft); color: var(--done); }
+.dv-status.s-del { border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
+.dv-status.s-mod, .dv-status.s-ren { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); background: var(--accent-soft); color: var(--accent); }
+.dv-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font: 12px/1.35 var(--mono); }
+.dv-counts { flex: none; display: inline-flex; gap: 5px; font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dv-code { margin: 0; padding: 4px 0; overflow-x: auto; background: var(--bg); font: 12px/1.45 var(--mono); }
+.dv-line { min-width: max-content; min-height: 1.45em; padding: 0 10px; white-space: pre; }
+.dv-line.add { background: color-mix(in srgb, var(--done) 14%, transparent); color: var(--text); }
+.dv-line.del { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--text); }
+.dv-line.hunk { padding-top: 2px; padding-bottom: 2px; background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); }
+.dv-line.ctx { color: var(--muted); }
+.dv-note { margin: 0; padding: 8px 10px; color: var(--muted); font-size: 12px; }
+.dv-trunc { border: 1px dashed var(--border-strong); border-radius: 8px; background: var(--side); text-align: center; }

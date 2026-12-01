@@ -45,7 +45,7 @@ export function noteState(chats) {
 
 // The native app calls this when a notification is clicked.
 window.agentDeskOpenChat = (key) => {
-  if (typeof key !== 'string' || !/^agent:[\w:.-]+$/.test(key)) return;
+  if (typeof key !== 'string' || !/^(?:agent|acp):[\w:.-]+$/.test(key)) return;
   location.hash = encodeURIComponent(key);
   window.dispatchEvent(new CustomEvent('agentdesk:open-chat', { detail: key }));
 };

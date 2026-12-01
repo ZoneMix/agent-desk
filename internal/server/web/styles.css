@@ -483,3 +483,13 @@ mark.slash-hit { color: transparent; background: var(--accent-soft); border-radi
 .earlier { display: flex; justify-content: center; padding: 2px 0 6px; }
 .earlier .link { color: var(--muted); font-size: 12.5px; }
 .earlier .link:disabled { color: var(--faint); cursor: default; }
+
+/* Transport (ACP) and git worktree badges, plus dialog controls */
+.tag-pill { display: inline-flex; align-items: center; flex: none; padding: 1px 6px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 10.5px; font-weight: 600; line-height: 1.5; white-space: nowrap; letter-spacing: .01em; }
+.tag-pill.tag-acp { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); background: var(--accent-soft); color: var(--accent); }
+.tag-pill.tag-wt { display: inline-block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; border-color: color-mix(in srgb, var(--done) 40%, var(--border)); background: var(--done-soft); color: var(--done); }
+.head-sub .tag-pill { flex: 0 1 auto; min-width: 0; margin-left: 4px; }
+.row-tags .tag-pill { padding: 0 5px; font-size: 10px; line-height: 1.55; }
+.transport-row { display: grid; gap: 6px; }
+.field-label { font-size: 12px; color: var(--muted); }
+.check-neutral input { accent-color: var(--accent); }

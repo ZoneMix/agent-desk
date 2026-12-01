@@ -11,15 +11,21 @@ import {
 
 const claude = { key: 'agent:a', kind: 'agent', agent: 'claude' };
 const grok = { key: 'agent:b', kind: 'agent', agent: 'grok' };
+const agyAcp = { key: 'acp:d', kind: 'agent', agent: 'agy', transport: 'acp' };
+const grokAcp = { key: 'acp:e', kind: 'agent', agent: 'grok', transport: 'acp' };
 const desktop = { key: 'desktop:c', kind: 'desktop' };
-const ALL = ['rex', 'terminal', 'browser', 'helpers', 'tasks', 'requests'];
+const ALL = ['rex', 'terminal', 'diff', 'browser', 'helpers', 'tasks', 'requests'];
 const close = (a, b) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) < 1e-9);
 
-test('views: rex and terminal for agents, browser in the Mac app, helpers and tasks for Claude, requests for agents', () => {
+test('views: rex and terminal for non-ACP agents, diff and requests for all agents, browser in the Mac app, helpers and tasks for Claude', () => {
   assert.deepEqual(viewsFor(claude, true), ALL);
-  assert.deepEqual(viewsFor(claude, false), ['rex', 'terminal', 'helpers', 'tasks', 'requests']);
-  assert.deepEqual(viewsFor(grok, true), ['rex', 'terminal', 'browser', 'requests']);
-  assert.deepEqual(viewsFor(grok, false), ['rex', 'terminal', 'requests']);
+  assert.deepEqual(viewsFor(claude, false), ['rex', 'terminal', 'diff', 'helpers', 'tasks', 'requests']);
+  assert.deepEqual(viewsFor(grok, true), ['rex', 'terminal', 'diff', 'browser', 'requests']);
+  assert.deepEqual(viewsFor(grok, false), ['rex', 'terminal', 'diff', 'requests']);
+  assert.deepEqual(viewsFor(agyAcp, true), ['diff', 'browser', 'requests']);
+  assert.deepEqual(viewsFor(agyAcp, false), ['diff', 'requests']);
+  assert.deepEqual(viewsFor(grokAcp, true), ['diff', 'browser', 'requests']);
+  assert.deepEqual(viewsFor(grokAcp, false), ['diff', 'requests']);
   assert.deepEqual(viewsFor(desktop, true), ['browser']);
   assert.deepEqual(viewsFor(desktop, false), []);
   assert.deepEqual(viewsFor(null, true), []);
@@ -45,9 +51,13 @@ test('a saved layout is checked against the views the chat has now', () => {
   const r = resolve({ dir: 'cols', views: ['browser', 'terminal', 'helpers'], sizes: [0.5, 0.25, 0.25], solo: 'browser' }, have);
   assert.deepEqual([r.dir, r.views, r.solo], ['cols', ['terminal', 'helpers'], null]);
   assert.ok(close(r.sizes, [0.5, 0.5]));
-  // Rex is kept for agent chats and dropped for desktop chats.
+  // Rex is kept for non-ACP agent chats and dropped for desktop and ACP chats.
   assert.deepEqual(resolve({ views: ['rex', 'helpers'], sizes: [0.6, 0.4] }, have).views, ['rex', 'helpers']);
   assert.deepEqual(resolve({ views: ['rex', 'browser'], sizes: [0.5, 0.5] }, viewsFor(desktop, true)).views, ['browser']);
+  // ACP chats omit rex and terminal and default to diff.
+  assert.deepEqual(resolve(undefined, viewsFor(agyAcp, true)), { dir: 'rows', views: ['diff'], sizes: [1], solo: null });
+  assert.deepEqual(resolve({ views: ['rex', 'terminal', 'diff'], sizes: [0.4, 0.3, 0.3] }, viewsFor(agyAcp, false)).views, ['diff']);
+  assert.deepEqual(splitLayout(resolve(undefined, viewsFor(agyAcp, false)), viewsFor(agyAcp, false)).views, ['diff', 'requests']);
   // Repeats, unknown ids and too many views drop out; bad sizes become equal shares.
   const odd = resolve({ views: ['helpers', 'helpers', 'nope', 'terminal', 'terminal-2', 'terminal-3', 'tasks'], sizes: [1, 'x'] }, have);
   assert.deepEqual(odd.views, ['helpers', 'terminal', 'terminal-2', 'terminal-3']);
@@ -66,7 +76,7 @@ test('several views: added at the end with an equal share, at most four', () => 
   l = addView(l, 'terminal', have);
   assert.deepEqual(l.views, ['rex', 'terminal', 'terminal-2']);
   assert.ok(close(l.sizes, [1 / 3, 1 / 3, 1 / 3]));
-  assert.deepEqual(addable(l, have), ['terminal', 'browser', 'helpers', 'tasks', 'requests']); // one rex per chat
+  assert.deepEqual(addable(l, have), ['terminal', 'diff', 'browser', 'helpers', 'tasks', 'requests']); // one rex per chat
   l = addView(l, 'browser', have);
   assert.deepEqual(l.views, ['rex', 'terminal', 'terminal-2', 'browser']);
   assert.deepEqual(addable(l, have), []);

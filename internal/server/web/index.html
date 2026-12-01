@@ -46,16 +46,24 @@
         <input id="new-dir" list="project-list" required spellcheck="false" autocomplete="off" placeholder="/Users/you/Projects/app">
         <datalist id="project-list"></datalist>
       </label>
-      <div class="segmented" role="radiogroup">
+      <div class="segmented" role="radiogroup" aria-label="Agent">
         <label><input type="radio" name="agent" value="claude" checked><span>Claude Code</span></label>
         <label><input type="radio" name="agent" value="grok"><span>Grok</span></label>
         <label><input type="radio" name="agent" value="agy"><span>Antigravity</span></label>
       </div>
+      <div class="transport-row" id="new-transport-row" hidden>
+        <span class="field-label">Transport</span>
+        <div class="segmented" role="radiogroup" aria-label="Transport">
+          <label><input type="radio" name="transport" value="acp" checked><span>ACP (native)</span></label>
+          <label><input type="radio" name="transport" value="rex"><span>Rex tab</span></label>
+        </div>
+      </div>
+      <label class="check check-neutral"><input type="checkbox" id="new-worktree"><span>Isolate in a new git worktree</span></label>
       <div class="bypass-choice">
         <label class="check"><input type="checkbox" id="new-bypass"><span>Start in bypass permissions mode (runs without asking)</span></label>
         <p class="warn" id="new-bypass-warn" hidden>It will run commands and edit files without asking you.</p>
       </div>
-      <p class="note">It starts in its own Rex session, named after the folder.</p>
+      <p class="note" id="new-note">It starts in its own Rex session, named after the folder.</p>
       <div class="actions">
         <button type="button" class="btn" id="new-cancel">Cancel</button>
         <button type="submit" class="btn primary">Start</button>

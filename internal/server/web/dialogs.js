@@ -44,6 +44,14 @@ export function confirmDialog({ title, body, confirm, danger = false }) {
   });
 }
 
+function worktreeChoice() {
+  const box = h('input', { type: 'checkbox' });
+  return {
+    node: h('label', { class: 'check check-neutral' }, box, h('span', {}, 'Isolate in a new git worktree')),
+    extra: () => (box.checked ? { worktree: true } : {}),
+  };
+}
+
 // The unchecked "start in bypass" box, with its warning shown while ticked.
 // extra() is what the create request adds when it is ticked.
 function bypassChoice() {
@@ -138,6 +146,7 @@ export function newThreadDialog(project, onCreated) {
   fillPicks('claude');
   agents.forEach((l) => l.querySelector('input').addEventListener('change', (e) => fillPicks(e.target.value)));
   const after = afterPicker(project);
+  const worktree = worktreeChoice();
   const bypass = bypassChoice();
   const dlg = shell(`New thread in ${project.name}`, [
     field('Title', title),
@@ -145,12 +154,13 @@ export function newThreadDialog(project, onCreated) {
     h('div', { class: 'segmented', role: 'radiogroup' }, agents),
     picks,
     after.node,
+    worktree.node,
     bypass.node,
   ], 'Start thread', async () => {
     const agent = dlg.querySelector(`input[name="${radio}"]:checked`)?.value ?? 'claude';
     const out = await post('/api/threads/new', {
       project: project.id, title: title.value.trim(), prompt: task.value.trim(), agent,
-      model: model.value, effort: effort.value, after: after.value(), ...bypass.extra(),
+      model: model.value, effort: effort.value, after: after.value(), ...worktree.extra(), ...bypass.extra(),
     });
     toast(after.value().length ? 'Thread added. It starts when the threads it waits for are done.' : 'Thread added.');
     onCreated?.(out.thread);

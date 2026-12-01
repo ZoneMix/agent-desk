@@ -117,7 +117,7 @@ export function createSlashComplete({ input, key, changed }) {
 
   async function load() {
     const k = key();
-    if (!k || !k.startsWith('agent:')) {
+    if (!k || (!k.startsWith('agent:') && !k.startsWith('acp:'))) {
       items = [];
       loadedFor = k ?? null;
       return;

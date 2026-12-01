@@ -1,14 +1,15 @@
 // The right panel for a chat: Rex (the agent's live terminal pane in Rex),
-// Terminal (shells of its own in Rex, as many as MAX_TERMINALS), Browser
-// (its own browser, in the Mac app), Helpers (its subagents) and Tasks
-// (its background shells and watchers), the last two Claude only. It shows
-// one view, or several stacked or side by side with dividers between them,
-// each on its own bar with buttons to show it alone (the others are
-// remembered) or close it. It follows the pane in use, slides in beside it,
-// resizes from its left edge, and remembers per chat which views it shows,
-// how they share the room, and whether it is open.
+// Terminal (shells of its own in Rex, as many as MAX_TERMINALS), Diff (live
+// git changes), Browser (its own browser, in the Mac app), Helpers (its
+// subagents) and Tasks (its background shells and watchers), the last two
+// Claude only. It shows one view, or several stacked or side by side with
+// dividers between them, each on its own bar with buttons to show it alone
+// (the others are remembered) or close it. It follows the pane in use,
+// slides in beside it, resizes from its left edge, and remembers per chat
+// which views it shows, how they share the room, and whether it is open.
 import { hasBrowser } from './attach.js';
 import { createBrowserView, schedule as placeBrowser } from './browserview.js';
+import { createDiffView } from './diffview.js';
 import { h, icon, toast } from './dom.js';
 import { createHelpersView } from './helpers.js';
 import { isPhone, popover } from './menus.js';
@@ -49,6 +50,7 @@ export function createChatPanel(host) {
   let key = null;
   const fixed = {
     rex: createRexView({ key: () => key, onReveal: () => key && host.reveal?.(key) }),
+    diff: createDiffView({ key: () => key }),
     browser: createBrowserView({ key: () => key }),
     helpers: createHelpersView({ key: () => key }),
     tasks: createTasksView({ key: () => key }),
@@ -158,7 +160,7 @@ export function createChatPanel(host) {
     return animate(c.bar, coming ? [hidden, there] : [there, hidden], '--dur', !coming);
   }
 
-  const ADD_DETAILS = { rex: 'Live agent terminal in Rex', terminal: 'A new shell in Rex' };
+  const ADD_DETAILS = { rex: 'Live agent terminal in Rex', terminal: 'A new shell in Rex', diff: 'Live git changes' };
   function addMenu() {
     const l = layout();
     const items = L.addable(l, available()).map((k) => ({
