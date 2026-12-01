@@ -1,17 +1,17 @@
 // What a chat's side panel shows: one view, or several stacked ('rows') or
 // side by side ('cols'), each with its share of the room. The kinds are
-// Terminal (as many as MAX_TERMINALS, each its own shell), Browser (the Mac
-// app only, one per chat), Helpers and Tasks (Claude only) and Requests
-// (requests.js, any agent). One view can be
-// shown alone (solo) while the others are remembered. Also the geometry the
-// Browser view sends to the Mac app. No page access here, so webtest/
-// checks it directly.
+// Rex (the agent's own live Rex pane), Terminal (as many as MAX_TERMINALS,
+// each its own shell), Browser (the Mac app only, one per chat), Helpers
+// and Tasks (Claude only) and Requests (requests.js, any agent). One view
+// can be shown alone (solo) while the others are remembered. Also the
+// geometry the Browser view sends to the Mac app. No page access here, so
+// webtest/ checks it directly.
 //
 // A layout: { dir, views: [id], sizes: [share], solo: id or null }. A
 // view's id is its kind, or terminal-N for the Nth terminal; sizes add up
 // to 1, one per view.
 
-export const VIEW_ORDER = ['terminal', 'browser', 'helpers', 'tasks', 'requests'];
+export const VIEW_ORDER = ['rex', 'terminal', 'browser', 'helpers', 'tasks', 'requests'];
 export const RATIO = { min: 0.2, max: 0.8, base: 0.5 }; // the old top half's share, read when migrating
 export const MAX_VIEWS = 4;
 export const MAX_TERMINALS = 4;
@@ -34,7 +34,7 @@ export function viewsFor(c, browser) {
   if (!c?.key) return [];
   const agent = c.kind === 'agent';
   const claude = agent && c.agent === 'claude';
-  const has = { terminal: agent, browser: Boolean(browser), helpers: claude, tasks: claude, requests: agent };
+  const has = { rex: agent, terminal: agent, browser: Boolean(browser), helpers: claude, tasks: claude, requests: agent };
   return VIEW_ORDER.filter((v) => has[v]);
 }
 

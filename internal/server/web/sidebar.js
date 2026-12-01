@@ -70,7 +70,7 @@ function chatRow(c, ctx) {
   const projects = ctx.projects ?? [];
   const items = [
     { label: 'Open', value: 'open' }, { label: 'Open beside', value: 'beside' },
-    ...(c.kind === 'agent' ? [{ label: 'Show in Rex', value: 'reveal' }] : []),
+    ...(c.kind === 'agent' ? [{ label: 'Live Rex view', value: 'live-rex' }, { label: 'Show in Rex', value: 'reveal' }] : []),
     ...(movable && projects.length ? [{ label: 'Move to project', value: 'move' }] : []),
     { label: 'Rename', value: 'rename' }, { label: 'Reset name', detail: 'Back to the automatic name', value: 'reset-name' },
     { divider: true },

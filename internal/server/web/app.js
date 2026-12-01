@@ -165,7 +165,11 @@ const host = {
   },
   openPanel: (pane, tab) => { host.focusPane(pane); chatPanel.setOpen(true, tab); },
 };
-const chatPanel = createChatPanel({ chat: chatByKey, changed: () => { layout(); panes.forEach((p) => p.update()); } });
+const chatPanel = createChatPanel({
+  chat: chatByKey,
+  changed: () => { layout(); panes.forEach((p) => p.update()); },
+  reveal: (k) => chatAction(k, 'reveal'),
+});
 
 function open(key, besideAsked = false) {
   view = 'chats';
@@ -228,6 +232,7 @@ async function chatAction(key, action, pane) {
   switch (action) {
     case 'open': return open(key);
     case 'beside': return open(key, true);
+    case 'live-rex': open(key); chatPanel.setOpen(true, 'rex'); return null;
     case 'reveal':
       try {
         const mac = document.documentElement.classList.contains('mac');

@@ -1,7 +1,7 @@
-// A chat's own shell: a Rex pane in the agent's session, started in its
-// folder, drawn here live from Rex's screen in the user's theme colours, and
-// sized to fill the panel (the shell reflows to that width). It takes keys
-// whenever it has focus; those keys go to the shell and nowhere else.
+// Live Rex terminal views: either a chat's own shell (a Rex pane started in
+// its folder and sized to fill the panel), or the agent's own live Rex pane
+// (drawn read-and-type without resizing or closing it). Both render Rex's
+// screen in the user's theme colours and take keys whenever focused.
 import { get, post } from './api.js';
 import { h, icon, toast } from './dom.js';
 
@@ -39,7 +39,7 @@ const KEYS = {
   ArrowLeft: '\x1b[D', Home: '\x1b[H', End: '\x1b[F', Delete: '\x1b[3~', PageUp: '\x1b[5~', PageDown: '\x1b[6~',
 };
 
-// The bytes a key sends, or null for keys the shell doesn't get.
+// The bytes a key sends, or null for keys the terminal doesn't get.
 function bytesFor(e) {
   if (e.metaKey) return null;
   if (e.ctrlKey && /^[a-z]$/i.test(e.key)) return String.fromCharCode(e.key.toUpperCase().charCodeAt(0) - 64);
@@ -87,37 +87,12 @@ function row(runs, cols, cursorCol) {
   return el;
 }
 
-// key(): the front chat (null shows nothing). id: which of the chat's
-// shells this view shows (none for the first). label: what it is called.
-export function createTermView({ key, id = '', label = 'Terminal', onEnded = () => {} }) {
-  const which = id ? { id } : {};
+// Shared terminal screen DOM, cell measurement, colour updates and notices.
+function createSurface(label, cls = '') {
   const grid = h('div', { class: 'tv-grid' });
-  // The panel puts this on the bar above the terminal (its own tab bar).
-  const closeBtn = h('button', { type: 'button', class: 'icon-btn tv-close', title: 'Close this terminal pane in Rex', 'aria-label': 'Close terminal',
-    onclick: () => closeShell() }, icon('power'));
   const scroll = h('div', { class: 'tv-scroll' }, grid);
-  const root = h('div', { class: 'tv', tabindex: '0', 'aria-label': `${label}. Click to type` }, scroll);
-  let running = false;
-  let timer = null;
-  let hash = '';
-  let shown = null; // the chat key now drawn
-  let opening = false; // the user asked for a terminal and it is on its way
-  let cell = null; // { w, h } of one character, measured once
-  let sized = ''; // the "cols x rows" last asked for
-  let resizeTimer = null;
-  let outbox = '';
-  let sendTimer = null;
-  let escAt = 0;
-  let escTimer = null;
-  let lastKeyAt = 0;
-
-  const nextDelay = () => {
-    if (Date.now() - lastKeyAt < BURST_MS) return FAST_MS;
-    return document.hasFocus() ? VISIBLE_MS : BACKGROUND_MS;
-  };
-
-  const shell = () => (shown ? shells.get(slot(shown, id)) ?? null : null);
-  const hasShell = (k) => shells.has(slot(k, id));
+  const root = h('div', { class: cls ? `tv ${cls}` : 'tv', tabindex: '0', 'aria-label': `${label}. Click to type` }, scroll);
+  let cell = null;
 
   function measure() {
     if (cell || !scroll.clientWidth) return cell;
@@ -134,13 +109,118 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
     return cell;
   }
 
+  function draw(out) {
+    measure();
+    if (out.bg) root.style.setProperty('--tv-bg', out.bg);
+    if (out.fg) root.style.setProperty('--tv-fg', out.fg);
+    const cur = out.cursor?.visible ? out.cursor : null;
+    grid.replaceChildren(...(out.lines ?? []).map((runs, i) => row(runs, out.cols, cur && cur.row === i ? cur.col : null)));
+  }
+
+  function notice(text, extra = null) {
+    root.style.removeProperty('--tv-bg');
+    root.style.removeProperty('--tv-fg');
+    grid.replaceChildren(h('div', { class: 'tv-closed' }, h('p', {}, text), extra));
+  }
+
+  return { root, scroll, grid, measure, draw, notice, clear: () => grid.replaceChildren() };
+}
+
+// Keyboard, double-Esc blur, bracketed paste and click-to-focus for a surface.
+function wireInput(surface, { ready, onSend }) {
+  let outbox = '';
+  let sendTimer = null;
+  let escAt = 0;
+  let escTimer = null;
+  let lastKeyAt = 0;
+
+  const nextDelay = () => (Date.now() - lastKeyAt < BURST_MS ? FAST_MS : document.hasFocus() ? VISIBLE_MS : BACKGROUND_MS);
+
+  function flush() {
+    sendTimer = null;
+    const text = outbox;
+    outbox = '';
+    if (text && ready()) onSend(text);
+  }
+
+  function send(text) {
+    lastKeyAt = Date.now();
+    outbox += text;
+    if (!sendTimer) sendTimer = setTimeout(flush, SEND_MS);
+  }
+
+  function clear() {
+    clearTimeout(sendTimer);
+    clearTimeout(escTimer);
+    sendTimer = null;
+    escTimer = null;
+    escAt = 0;
+    outbox = '';
+  }
+
+  surface.root.addEventListener('keydown', (e) => {
+    if (!ready() || e.target !== surface.root) return; // only keys typed into the terminal itself
+    // Keys here belong to the terminal: no composer, no prompt answers, no
+    // closing of panels. Cmd shortcuts stay with the app (cmd+v pastes,
+    // cmd + and - zoom everything, the terminal too).
+    e.stopPropagation();
+    if (e.metaKey) return;
+    e.preventDefault();
+    if (e.key === 'Escape') {
+      if (Date.now() - escAt < DOUBLE_ESC_MS) { clearTimeout(escTimer); escAt = 0; surface.root.blur(); return; }
+      escAt = Date.now();
+      escTimer = setTimeout(() => send('\x1b'), DOUBLE_ESC_MS);
+      return;
+    }
+    const bytes = bytesFor(e);
+    if (bytes) send(bytes);
+  });
+  surface.root.addEventListener('paste', (e) => {
+    if (!ready()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const text = e.clipboardData?.getData('text') ?? '';
+    if (text) send(`\x1b[200~${text}\x1b[201~`);
+  });
+  surface.scroll.addEventListener('mousedown', () => { if (ready()) surface.root.focus(); });
+
+  return { nextDelay, clear };
+}
+
+// key(): the front chat (null shows nothing). id: which of the chat's
+// shells this view shows (none for the first). label: what it is called.
+export function createTermView({ key, id = '', label = 'Terminal', onEnded = () => {} }) {
+  const which = id ? { id } : {};
+  const surface = createSurface(label);
+  // The panel puts this on the bar above the terminal (its own tab bar).
+  const closeBtn = h('button', { type: 'button', class: 'icon-btn tv-close', title: 'Close this terminal pane in Rex', 'aria-label': 'Close terminal',
+    onclick: () => closeShell() }, icon('power'));
+  let running = false;
+  let timer = null;
+  let hash = '';
+  let shown = null; // the chat key now drawn
+  let opening = false; // the user asked for a terminal and it is on its way
+  let sized = ''; // the "cols x rows" last asked for
+  let resizeTimer = null;
+
+  const shell = () => (shown ? shells.get(slot(shown, id)) ?? null : null);
+  const hasShell = (k) => shells.has(slot(k, id));
+
+  const input = wireInput(surface, {
+    ready: () => Boolean(shell()),
+    onSend: (text) => {
+      const s = shell();
+      if (s) post('/api/term/type', { shell: s, text }).then(() => poll()).catch((err) => toast(err.message, 'error'));
+    },
+  });
+
   async function fitShell() {
     const s = shell();
-    const c = measure();
+    const c = surface.measure();
     if (!s || !c) return;
-    const style = getComputedStyle(scroll);
-    const w = scroll.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    const ht = scroll.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    const style = getComputedStyle(surface.scroll);
+    const w = surface.scroll.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const ht = surface.scroll.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
     const cols = Math.max(MIN_COLS, Math.floor(w / c.w));
     const rows = Math.max(MIN_ROWS, Math.floor(ht / c.h));
     if (`${s} ${cols}x${rows}` === sized) return;
@@ -158,10 +238,7 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
 
   function showClosed(text) {
     closeBtn.hidden = true;
-    root.style.removeProperty('--tv-bg');
-    root.style.removeProperty('--tv-fg');
-    grid.replaceChildren(h('div', { class: 'tv-closed' }, h('p', {}, text),
-      h('button', { type: 'button', class: 'btn small', onclick: () => openShell() }, icon('terminal', 'icon tiny'), 'Open a terminal')));
+    surface.notice(text, h('button', { type: 'button', class: 'btn small', onclick: () => openShell() }, icon('terminal', 'icon tiny'), 'Open a terminal'));
   }
 
   async function openShell() {
@@ -184,18 +261,11 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
     clearTimeout(timer);
     timer = null;
     const s = shell();
-    if (!running || !s || !root.isConnected) return;
+    if (!running || !s || !surface.root.isConnected) return;
     try {
       const out = await get('/api/term', hash ? { shell: s, since: hash } : { shell: s });
       if (shell() !== s) return; // the front chat changed meanwhile
-      if (!out.same) {
-        measure();
-        hash = out.hash;
-        if (out.bg) root.style.setProperty('--tv-bg', out.bg);
-        if (out.fg) root.style.setProperty('--tv-fg', out.fg);
-        const cur = out.cursor?.visible ? out.cursor : null;
-        grid.replaceChildren(...(out.lines ?? []).map((runs, i) => row(runs, out.cols, cur && cur.row === i ? cur.col : null)));
-      }
+      if (!out.same) { hash = out.hash; surface.draw(out); }
     } catch (err) {
       // No answer (the engine restarting): keep the shell and try again soon.
       if (err.status !== 404 && err.status !== 409) {
@@ -209,7 +279,7 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
       return;
     }
     // A hidden tab polls not at all; it picks up again when shown.
-    if (running && !document.hidden) timer = setTimeout(poll, nextDelay());
+    if (running && !document.hidden) timer = setTimeout(poll, input.nextDelay());
   }
 
   // Draw chat k's shell, or offer to open one. Never another chat's.
@@ -217,8 +287,9 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
     shown = k;
     hash = '';
     clearTimeout(timer);
+    input.clear();
     if (!shell()) {
-      if (opening) { grid.replaceChildren(h('div', { class: 'tv-closed' }, h('p', {}, 'Opening a terminal…'))); return; }
+      if (opening) { surface.grid.replaceChildren(h('div', { class: 'tv-closed' }, h('p', {}, 'Opening a terminal…'))); return; }
       if (k && !looked.has(slot(k, id))) { find(k); return; }
       // No terminal and none asked for (its pane was closed, or there never was
       // one): the panel shows another view instead of an empty one.
@@ -227,7 +298,7 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
       return;
     }
     closeBtn.hidden = false;
-    grid.replaceChildren();
+    surface.clear();
     if (running) { poll(); fitSoon(); }
   }
 
@@ -235,7 +306,7 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
   // what there is.
   async function find(k) {
     looked.add(slot(k, id));
-    grid.replaceChildren();
+    surface.clear();
     try {
       shells.set(slot(k, id), (await get('/api/shell', { key: k, ...which })).shell);
     } catch (err) {
@@ -254,52 +325,12 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
     onEnded();
   }
 
-  function flush() {
-    sendTimer = null;
-    const text = outbox;
-    const s = shell();
-    outbox = '';
-    if (!text || !s) return;
-    post('/api/term/type', { shell: s, text }).then(() => poll()).catch((err) => toast(err.message, 'error'));
-  }
-
-  function send(text) {
-    lastKeyAt = Date.now();
-    outbox += text;
-    if (!sendTimer) sendTimer = setTimeout(flush, SEND_MS);
-  }
-
-  root.addEventListener('keydown', (e) => {
-    if (!shell() || e.target !== root) return; // only keys typed into the terminal itself
-    // Keys here belong to the shell: no composer, no prompt answers, no
-    // closing of panels. Cmd shortcuts stay with the app (cmd+v pastes,
-    // cmd + and - zoom everything, the terminal too).
-    e.stopPropagation();
-    if (e.metaKey) return;
-    e.preventDefault();
-    if (e.key === 'Escape') {
-      if (Date.now() - escAt < DOUBLE_ESC_MS) { clearTimeout(escTimer); escAt = 0; root.blur(); return; }
-      escAt = Date.now();
-      escTimer = setTimeout(() => send('\x1b'), DOUBLE_ESC_MS);
-      return;
-    }
-    const bytes = bytesFor(e);
-    if (bytes) send(bytes);
-  });
-  root.addEventListener('paste', (e) => {
-    if (!shell()) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const text = e.clipboardData?.getData('text') ?? '';
-    if (text) send(`\x1b[200~${text}\x1b[201~`);
-  });
-  scroll.addEventListener('mousedown', () => { if (shell()) root.focus(); });
-  new ResizeObserver(() => { if (running) fitSoon(); }).observe(scroll);
+  new ResizeObserver(() => { if (running) fitSoon(); }).observe(surface.scroll);
   window.addEventListener('resize', () => { if (running) fitSoon(); });
   document.addEventListener('visibilitychange', () => { if (running && !document.hidden) poll(); });
 
   return {
-    root,
+    root: surface.root,
     actions: closeBtn,
     // The front chat changed or the tab came into view.
     start: () => {
@@ -307,7 +338,7 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
       if (key() !== shown) show(key()); else { poll(); fitSoon(); }
     },
     stop: () => { running = false; clearTimeout(timer); timer = null; },
-    reset: () => { shown = null; hash = ''; grid.replaceChildren(); },
+    reset: () => { shown = null; hash = ''; input.clear(); surface.clear(); },
     // The user asked for the Terminal view: it shows "Opening" until the
     // shell is there, rather than moving on (call before it is drawn).
     willOpen: () => { opening = Boolean(key() && !hasShell(key())); },
@@ -315,5 +346,96 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
     open: () => { if (key() && !hasShell(key())) openShell(); else opening = false; },
     // Close its shell pane in Rex (the panel closed this view).
     close: () => (shell() ? closeShell() : Promise.resolve()),
+  };
+}
+
+// The agent's own live Rex pane: polled by chat key, never resized or closed.
+export function createRexView({ key, label = 'Rex', onReveal = null }) {
+  const surface = createSurface(label, 'tv-rex');
+  const revealBtn = h('button', { type: 'button', class: 'icon-btn tv-reveal', title: 'Show in Rex', 'aria-label': 'Show in Rex',
+    onclick: () => onReveal?.() }, icon('panel'));
+  revealBtn.hidden = true;
+  let running = false;
+  let timer = null;
+  let hash = '';
+  let shown = null;
+  let alive = false;
+  let pollSeq = 0;
+
+  const input = wireInput(surface, {
+    ready: () => Boolean(shown && alive),
+    onSend: (text) => {
+      const k = shown;
+      if (k) post('/api/term/type', { key: k, text }).then(() => poll()).catch((err) => toast(err.message, 'error'));
+    },
+  });
+
+  async function poll() {
+    clearTimeout(timer);
+    timer = null;
+    const k = shown;
+    if (!running || !k || !alive || !surface.root.isConnected) return;
+    const seq = ++pollSeq;
+    try {
+      const out = await get('/api/term', hash ? { key: k, since: hash } : { key: k });
+      if (seq !== pollSeq || shown !== k) return;
+      if (!out.same) { hash = out.hash; surface.draw(out); }
+    } catch (err) {
+      if (seq !== pollSeq || shown !== k) return;
+      if (err.status !== 404 && err.status !== 409) {
+        if (running) timer = setTimeout(poll, RETRY_MS);
+        return;
+      }
+      alive = false;
+      revealBtn.hidden = true;
+      surface.notice('This agent is no longer running in Rex.');
+      return;
+    }
+    if (running && alive && !document.hidden) timer = setTimeout(poll, input.nextDelay());
+  }
+
+  function show(k) {
+    shown = k;
+    hash = '';
+    alive = Boolean(k);
+    pollSeq += 1;
+    clearTimeout(timer);
+    timer = null;
+    input.clear();
+    if (!k) {
+      revealBtn.hidden = true;
+      surface.notice('Open a chat first.');
+      return;
+    }
+    revealBtn.hidden = !onReveal;
+    surface.clear();
+    if (running) poll();
+  }
+
+  document.addEventListener('visibilitychange', () => { if (running && alive && !document.hidden) poll(); });
+
+  return {
+    root: surface.root,
+    actions: onReveal ? revealBtn : null,
+    start: () => {
+      const was = running;
+      running = true;
+      const k = key();
+      if (k !== shown) show(k);
+      else if (!was) { alive = Boolean(k); revealBtn.hidden = !alive || !onReveal; if (alive) poll(); }
+      else if (alive) poll();
+    },
+    stop: () => { running = false; clearTimeout(timer); timer = null; },
+    reset: () => {
+      shown = null;
+      hash = '';
+      alive = false;
+      pollSeq += 1;
+      clearTimeout(timer);
+      timer = null;
+      input.clear();
+      revealBtn.hidden = true;
+      surface.clear();
+    },
   };
 }

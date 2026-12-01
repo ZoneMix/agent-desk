@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  addView, addable, clampRatio, dragSizes, isSplit, kindOf, migrate, nextTerminal, normalize, overlaps, pickKind, remember,
+  addView, addable, clampRatio, dragSizes, isSplit, isTerminal, kindOf, migrate, nextTerminal, normalize, overlaps, pickKind, remember,
   removeView, resolve, shellIdOf, shown, shows, showsKind, singleLayout, slotMessage, soloView, splitLayout, terminalNumber,
   viewsFor, withoutView,
 } from '../web/panellayout.js';
@@ -12,35 +12,42 @@ import {
 const claude = { key: 'agent:a', kind: 'agent', agent: 'claude' };
 const grok = { key: 'agent:b', kind: 'agent', agent: 'grok' };
 const desktop = { key: 'desktop:c', kind: 'desktop' };
-const ALL = ['terminal', 'browser', 'helpers', 'tasks', 'requests'];
+const ALL = ['rex', 'terminal', 'browser', 'helpers', 'tasks', 'requests'];
 const close = (a, b) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) < 1e-9);
 
-test('views: terminal for agents, browser in the Mac app, helpers and tasks for Claude, requests for agents', () => {
+test('views: rex and terminal for agents, browser in the Mac app, helpers and tasks for Claude, requests for agents', () => {
   assert.deepEqual(viewsFor(claude, true), ALL);
-  assert.deepEqual(viewsFor(claude, false), ['terminal', 'helpers', 'tasks', 'requests']);
-  assert.deepEqual(viewsFor(grok, true), ['terminal', 'browser', 'requests']);
+  assert.deepEqual(viewsFor(claude, false), ['rex', 'terminal', 'helpers', 'tasks', 'requests']);
+  assert.deepEqual(viewsFor(grok, true), ['rex', 'terminal', 'browser', 'requests']);
+  assert.deepEqual(viewsFor(grok, false), ['rex', 'terminal', 'requests']);
   assert.deepEqual(viewsFor(desktop, true), ['browser']);
   assert.deepEqual(viewsFor(desktop, false), []);
   assert.deepEqual(viewsFor(null, true), []);
 });
 
-test('terminal ids: the first has no shell id, the rest are numbered', () => {
+test('terminal ids: the first has no shell id, the rest are numbered, rex is not a terminal', () => {
+  assert.equal(kindOf('rex'), 'rex');
+  assert.equal(isTerminal('rex'), false);
   assert.equal(kindOf('terminal-3'), 'terminal');
+  assert.equal(isTerminal('terminal-3'), true);
   assert.equal(kindOf('browser'), 'browser');
   assert.equal(shellIdOf('terminal'), '');
   assert.equal(shellIdOf('terminal-2'), '2');
   assert.equal(terminalNumber('terminal-4'), 4);
-  assert.equal(nextTerminal({ views: ['terminal', 'browser'] }), 'terminal-2');
+  assert.equal(nextTerminal({ views: ['rex', 'terminal', 'browser'] }), 'terminal-2');
   assert.equal(nextTerminal({ views: ['terminal', 'terminal-2', 'terminal-3', 'terminal-4'] }), null);
 });
 
 test('a saved layout is checked against the views the chat has now', () => {
   const have = viewsFor(claude, false);
-  assert.deepEqual(resolve(undefined, have), { dir: 'rows', views: ['terminal'], sizes: [1], solo: null });
+  assert.deepEqual(resolve(undefined, have), { dir: 'rows', views: ['rex'], sizes: [1], solo: null });
   // The browser is gone outside the Mac app; the others keep their shares between them.
   const r = resolve({ dir: 'cols', views: ['browser', 'terminal', 'helpers'], sizes: [0.5, 0.25, 0.25], solo: 'browser' }, have);
   assert.deepEqual([r.dir, r.views, r.solo], ['cols', ['terminal', 'helpers'], null]);
   assert.ok(close(r.sizes, [0.5, 0.5]));
+  // Rex is kept for agent chats and dropped for desktop chats.
+  assert.deepEqual(resolve({ views: ['rex', 'helpers'], sizes: [0.6, 0.4] }, have).views, ['rex', 'helpers']);
+  assert.deepEqual(resolve({ views: ['rex', 'browser'], sizes: [0.5, 0.5] }, viewsFor(desktop, true)).views, ['browser']);
   // Repeats, unknown ids and too many views drop out; bad sizes become equal shares.
   const odd = resolve({ views: ['helpers', 'helpers', 'nope', 'terminal', 'terminal-2', 'terminal-3', 'tasks'], sizes: [1, 'x'] }, have);
   assert.deepEqual(odd.views, ['helpers', 'terminal', 'terminal-2', 'terminal-3']);
@@ -52,36 +59,40 @@ test('a saved layout is checked against the views the chat has now', () => {
 test('several views: added at the end with an equal share, at most four', () => {
   const have = ALL;
   let l = resolve(undefined, have);
+  assert.deepEqual(l.views, ['rex']);
   l = addView(l, 'terminal', have);
-  assert.deepEqual(l.views, ['terminal', 'terminal-2']);
+  assert.deepEqual(l.views, ['rex', 'terminal']);
   assert.ok(close(l.sizes, [0.5, 0.5]));
-  l = addView(l, 'browser', have);
-  assert.deepEqual(l.views, ['terminal', 'terminal-2', 'browser']);
+  l = addView(l, 'terminal', have);
+  assert.deepEqual(l.views, ['rex', 'terminal', 'terminal-2']);
   assert.ok(close(l.sizes, [1 / 3, 1 / 3, 1 / 3]));
-  assert.deepEqual(addable(l, have), ['terminal', 'helpers', 'tasks', 'requests']); // one browser per chat
-  l = addView(l, 'tasks', have);
+  assert.deepEqual(addable(l, have), ['terminal', 'browser', 'helpers', 'tasks', 'requests']); // one rex per chat
+  l = addView(l, 'browser', have);
+  assert.deepEqual(l.views, ['rex', 'terminal', 'terminal-2', 'browser']);
   assert.deepEqual(addable(l, have), []);
   assert.equal(addView(l, 'helpers', have).views.length, 4);
   assert.equal(isSplit(l), true);
 });
 
 test('splitting puts the browser above the terminal, or the next view below', () => {
-  const one = resolve(undefined, ALL);
-  assert.deepEqual(splitLayout(one, ALL).views, ['browser', 'terminal']);
-  assert.deepEqual(splitLayout(resolve({ views: ['helpers'] }, ALL), ALL).views, ['helpers', 'terminal']);
-  assert.deepEqual(splitLayout(one, viewsFor(claude, false)).views, ['terminal', 'helpers']);
+  const oneRex = resolve(undefined, ALL);
+  assert.deepEqual(splitLayout(oneRex, ALL).views, ['rex', 'terminal']);
+  const oneTerm = resolve({ views: ['terminal'] }, ALL);
+  assert.deepEqual(splitLayout(oneTerm, ALL).views, ['browser', 'terminal']);
+  assert.deepEqual(splitLayout(resolve({ views: ['helpers'] }, ALL), ALL).views, ['helpers', 'rex']);
+  assert.deepEqual(splitLayout(oneTerm, viewsFor(claude, false)).views, ['terminal', 'rex']);
   assert.deepEqual(splitLayout(resolve(undefined, ['browser']), ['browser']).views, ['browser']); // nothing to add
 });
 
 test('one view alone: the others are remembered and come back on a split', () => {
-  const l = { dir: 'cols', views: ['browser', 'terminal', 'tasks'], sizes: [0.5, 0.3, 0.2], solo: null };
+  const l = { dir: 'cols', views: ['rex', 'browser', 'terminal'], sizes: [0.5, 0.3, 0.2], solo: null };
   const alone = soloView(l, 'terminal');
   assert.deepEqual(shown(alone), ['terminal']);
-  assert.equal(shows(alone, 'browser'), false);
+  assert.equal(shows(alone, 'rex'), false);
   assert.equal(isSplit(alone), false);
   assert.deepEqual(splitLayout(alone, ALL), { ...l, solo: null });
   // Showing one view keeps the first.
-  assert.deepEqual(shown(singleLayout(l)), ['browser']);
+  assert.deepEqual(shown(singleLayout(l)), ['rex']);
   assert.equal(soloView({ ...l, views: ['browser'], sizes: [1] }, 'browser').solo, null);
 });
 
@@ -89,6 +100,8 @@ test('picking a kind: swaps with a view showing it, a new terminal, or a remembe
   const l = { dir: 'rows', views: ['browser', 'terminal'], sizes: [0.6, 0.4], solo: null };
   assert.deepEqual(pickKind(l, 'terminal', 'browser').views, ['terminal', 'browser']);
   assert.deepEqual(pickKind(l, 'terminal', 'helpers').views, ['browser', 'helpers']);
+  assert.deepEqual(pickKind(l, 'terminal', 'rex').views, ['browser', 'rex']);
+  assert.deepEqual(pickKind({ dir: 'rows', views: ['rex', 'terminal'], sizes: [0.5, 0.5], solo: null }, 'terminal', 'rex').views, ['terminal', 'rex']);
   // Split, Terminal on another view is another terminal.
   assert.deepEqual(pickKind(l, 'browser', 'terminal').views, ['terminal-2', 'terminal']);
   // Alone, it brings back the remembered one, which shows in its place.
@@ -104,17 +117,19 @@ test('closing a view: the others share its room, and one left shows alone', () =
   const two = removeView(l, 'terminal');
   assert.deepEqual(two.views, ['browser', 'terminal-2']);
   assert.ok(close(two.sizes, [2 / 3, 1 / 3]));
-  assert.equal(removeView({ ...l, views: ['browser'], sizes: [1] }, 'browser'), null);
+  assert.equal(removeView({ ...l, views: ['rex'], sizes: [1] }, 'rex'), null);
   assert.equal(removeView(soloView(two, 'browser'), 'terminal-2').solo, null);
 });
 
-test('a closed terminal gives way to the others, or to Helpers', () => {
+test('a closed view gives way to the others, or to Helpers', () => {
   const split = { dir: 'rows', views: ['browser', 'terminal'], sizes: [0.5, 0.5], solo: null };
   assert.deepEqual(withoutView(split, 'terminal', ALL).views, ['browser']);
   const alone = { dir: 'rows', views: ['terminal'], sizes: [1], solo: null };
   assert.deepEqual(withoutView(alone, 'terminal', ALL).views, ['helpers']);
+  assert.deepEqual(withoutView(alone, 'terminal', ['rex', 'terminal', 'browser']).views, ['rex']);
   assert.deepEqual(withoutView(alone, 'terminal', ['terminal', 'browser']).views, ['browser']);
   assert.equal(withoutView(alone, 'terminal', ['terminal']), null);
+  assert.deepEqual(withoutView({ dir: 'rows', views: ['rex'], sizes: [1], solo: null }, 'rex', ALL).views, ['helpers']);
   // Shown alone with others remembered: they come back.
   const solo = soloView({ dir: 'rows', views: ['terminal', 'browser', 'tasks'], sizes: [0.4, 0.3, 0.3], solo: null }, 'terminal');
   const after = withoutView(solo, 'terminal', ALL);
@@ -155,6 +170,7 @@ test('saved layouts from before several views carry over, open where the panel w
   // Today's shape is kept as it is; nothing saved is nothing.
   assert.deepEqual(migrate(m), m);
   assert.deepEqual(migrate(null), { v: 2, width: undefined, layouts: {} });
+  assert.deepEqual(resolve(m.layouts['agent:a'], ALL).views, ['browser', 'terminal']);
   assert.deepEqual(resolve(m.layouts['agent:b'], ALL).solo, 'terminal');
 });
 
@@ -166,7 +182,9 @@ test('the old split ratio is clamped when it carries over', () => {
   assert.equal(clampRatio('x'), 0.5);
 });
 
-test('showsKind sees any terminal', () => {
+test('showsKind sees rex and any terminal', () => {
+  assert.equal(showsKind({ views: ['rex'], solo: null }, 'rex'), true);
+  assert.equal(showsKind({ views: ['rex', 'browser'], solo: 'browser' }, 'rex'), false);
   assert.equal(showsKind({ views: ['terminal-2'], solo: null }, 'terminal'), true);
   assert.equal(showsKind({ views: ['terminal-2', 'browser'], solo: 'browser' }, 'terminal'), false);
 });

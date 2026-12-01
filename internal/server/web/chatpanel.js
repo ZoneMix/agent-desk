@@ -1,11 +1,12 @@
-// The right panel for a chat: Terminal (shells of its own in Rex, as many
-// as MAX_TERMINALS), Browser (its own browser, in the Mac app), Helpers (its
-// subagents) and Tasks (its background shells and watchers), the last two
-// Claude only. It shows one view, or several stacked or side by side with
-// dividers between them, each on its own bar with buttons to show it alone
-// (the others are remembered) or close it. It follows the pane in use,
-// slides in beside it, resizes from its left edge, and remembers per chat
-// which views it shows, how they share the room, and whether it is open.
+// The right panel for a chat: Rex (the agent's live terminal pane in Rex),
+// Terminal (shells of its own in Rex, as many as MAX_TERMINALS), Browser
+// (its own browser, in the Mac app), Helpers (its subagents) and Tasks
+// (its background shells and watchers), the last two Claude only. It shows
+// one view, or several stacked or side by side with dividers between them,
+// each on its own bar with buttons to show it alone (the others are
+// remembered) or close it. It follows the pane in use, slides in beside it,
+// resizes from its left edge, and remembers per chat which views it shows,
+// how they share the room, and whether it is open.
 import { hasBrowser } from './attach.js';
 import { createBrowserView, schedule as placeBrowser } from './browserview.js';
 import { h, icon, toast } from './dom.js';
@@ -17,7 +18,7 @@ import { createRequestsView } from './requests.js';
 import { animate, fadeIn, ms } from './panelmotion.js';
 import { MAIN_MIN, WIDTH_MIN, createPanelSlide } from './panelslide.js';
 import { createTasksView } from './tasks.js';
-import { createTermView } from './termview.js';
+import { createRexView, createTermView } from './termview.js';
 
 export { VIEW_LABELS };
 
@@ -42,11 +43,12 @@ export const tabsFor = (c) => L.viewsFor(c, hasBrowser());
 // What view id is called: Terminal, Terminal 2, Browser...
 export const viewName = (id) => (L.isTerminal(id) && L.terminalNumber(id) > 1 ? `Terminal ${L.terminalNumber(id)}` : VIEW_LABELS[L.kindOf(id)]?.[1] ?? id);
 
-// host: chat(key), changed() (redraw the layout around the panel)
+// host: chat(key), changed() (redraw the layout around the panel), reveal(key)
 export function createChatPanel(host) {
   let prefs = load();
   let key = null;
   const fixed = {
+    rex: createRexView({ key: () => key, onReveal: () => key && host.reveal?.(key) }),
     browser: createBrowserView({ key: () => key }),
     helpers: createHelpersView({ key: () => key }),
     tasks: createTasksView({ key: () => key }),
@@ -156,12 +158,13 @@ export function createChatPanel(host) {
     return animate(c.bar, coming ? [hidden, there] : [there, hidden], '--dur', !coming);
   }
 
+  const ADD_DETAILS = { rex: 'Live agent terminal in Rex', terminal: 'A new shell in Rex' };
   function addMenu() {
     const l = layout();
     const items = L.addable(l, available()).map((k) => ({
       value: k,
       label: k === 'terminal' && L.showsKind(l, 'terminal') ? 'Another terminal' : VIEW_LABELS[k][1],
-      detail: k === 'terminal' ? 'A new shell in Rex' : '',
+      detail: ADD_DETAILS[k] ?? '',
     }));
     if (items.length) popover(addBtn, items, (it) => change((now) => L.addView(now, it.value, available())), { align: 'right', title: 'Add a view' });
   }

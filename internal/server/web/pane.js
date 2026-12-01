@@ -199,7 +199,10 @@ export function createPane(host, opts = {}) {
   function moreMenu(anchor) {
     const c = chat();
     const items = [
-      ...(isAgent() ? [{ label: 'Show in Rex', value: 'reveal' }] : []),
+      ...(isAgent() ? [
+        ...(host.openPanel ? [{ label: 'Live Rex view', value: 'live-rex' }] : []),
+        { label: 'Show in Rex', value: 'reveal' },
+      ] : []),
       ...(canRename() ? [{ label: 'Rename…', value: 'rename' }, { label: 'Reset name', detail: 'Back to the automatic name', value: 'reset-name' }] : []),
       ...(key ? [{ label: toolsHidden(key) ? 'Show tool activity' : 'Hide tool activity', detail: 'Just this chat', value: 'toggle-tools' }] : []),
       ...(opts.embedded ? [] : [
@@ -210,7 +213,8 @@ export function createPane(host, opts = {}) {
       ]),
     ];
     popover(anchor, items, (it) => {
-      if (it.value === 'rename') setTimeout(startRename, 0); // after the menu closes and gives focus back
+      if (it.value === 'live-rex') host.openPanel?.(api, 'rex');
+      else if (it.value === 'rename') setTimeout(startRename, 0); // after the menu closes and gives focus back
       else if (it.value === 'reset-name') renameChat(key, '');
       else if (it.value === 'toggle-tools') setToolsHidden(key, !toolsHidden(key));
       else host.chatAction(key, it.value, api);

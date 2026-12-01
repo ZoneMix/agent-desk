@@ -1,5 +1,5 @@
-/* The side panel for any chat (Terminal, Browser, Helpers, Tasks; one view
-   or several, stacked or side by side), the live terminal view, the
+/* The side panel for any chat (Rex, Terminal, Browser, Helpers, Tasks; one
+   view or several, stacked or side by side), the live terminal view, the
    browser's slot, the helpers and tasks lists, a helper's conversation,
    and the helper and task counts. */
 
@@ -60,6 +60,8 @@
 .tv { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--tv-bg, var(--term-bg)); color: var(--tv-fg, var(--term-text)); outline: none; }
 /* The shell is sized to this box, so nothing scrolls sideways. */
 .tv-scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 10px 12px; }
+/* The live Rex pane keeps its own width in Rex, so scroll sideways when wider than the panel. */
+.tv.tv-rex .tv-scroll { overflow-x: auto; }
 /* Drawn like Rex: a Nerd Font Mono keeps icons and powerline glyphs one cell
    wide, and rows are one font line tall so box-drawing lines meet. */
 .tv-grid { position: relative; font-family: "JetBrainsMono Nerd Font Mono", "JetBrainsMono NFM", "JetBrainsMonoNL Nerd Font Mono", "SF Mono", Menlo, monospace; font-size: var(--tv-font, 12.75px); letter-spacing: 0; white-space: pre; }

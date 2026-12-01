@@ -1,6 +1,7 @@
 // One project: the orchestrator's chat in the middle, and a panel on the
 // right (it slides in and out, and resizes) with the Threads and Graph tabs,
-// and the orchestrator's Terminal, Browser (Mac app), Helpers and Tasks.
+// and the orchestrator's Rex view, Terminal, Browser (Mac app), Helpers,
+// Tasks and Requests.
 import { post } from './api.js';
 import { createBrowserView } from './browserview.js';
 import { h, icon, toast } from './dom.js';
@@ -15,7 +16,7 @@ import { openProjectSettings } from './projsettings.js';
 import { projectMark } from './projicons.js';
 import { fadeIn } from './panelmotion.js';
 import { createTasksView } from './tasks.js';
-import { createTermView } from './termview.js';
+import { createRexView, createTermView } from './termview.js';
 import { createThreadsTab } from './threads.js';
 import { counts, orchestratorInfo } from './threadstate.js';
 
@@ -58,11 +59,11 @@ export function createProjectView(host) {
 
   const main = h('div', { class: 'project-main' });
   const resizer = h('div', { class: 'panel-resizer', title: 'Drag to resize' });
-  const tabButtons = Object.fromEntries(['threads', 'graph', 'terminal', 'browser', 'helpers', 'tasks', 'requests'].map((t) => [t,
+  const tabButtons = Object.fromEntries(['threads', 'graph', 'rex', 'terminal', 'browser', 'helpers', 'tasks', 'requests'].map((t) => [t,
     h('button', { type: 'button', class: 'tab', role: 'tab', onclick: () => setTab(t) })]));
   const panelBody = h('div', { class: 'panel-body' });
   const headActions = h('span', { class: 'panel-actions' }); // the shown tab's own buttons
-  const panel = h('aside', { class: 'project-panel', 'aria-label': 'Threads, graph, terminal, browser, helpers and tasks' }, resizer,
+  const panel = h('aside', { class: 'project-panel', 'aria-label': 'Threads, graph, Rex, terminal, browser, helpers, tasks and requests' }, resizer,
     h('div', { class: 'panel-head' }, h('div', { class: 'tabs', role: 'tablist' }, Object.values(tabButtons)),
       h('span', { class: 'spacer' }), headActions,
       h('button', { type: 'button', class: 'icon-btn', title: 'Hide panel', onclick: () => setOpen(false) }, icon('close'))),
@@ -76,9 +77,10 @@ export function createProjectView(host) {
     project, chat: host.chat, paneHost, changed: host.changed,
     selected: () => threads.openId(), openThread: (id) => openThread(id), focusOrchestrator: () => orch?.focus(),
   });
-  // Terminal, Browser, Helpers and Tasks show the orchestrator's.
+  // Rex, Terminal, Browser, Helpers and Tasks show the orchestrator's.
   const orchKeyNow = () => project()?.orchestrator || null;
   const live = {
+    rex: createRexView({ key: orchKeyNow, onReveal: () => orchKeyNow() && host.chatAction(orchKeyNow(), 'reveal') }),
     terminal: createTermView({ key: orchKeyNow }), browser: createBrowserView({ key: orchKeyNow }),
     helpers: createHelpersView({ key: orchKeyNow }), tasks: createTasksView({ key: orchKeyNow }),
   };

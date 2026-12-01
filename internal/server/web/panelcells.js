@@ -5,7 +5,7 @@
 import { h, icon } from './dom.js';
 import { kindOf } from './panellayout.js';
 
-export const VIEW_LABELS = { terminal: ['terminal', 'Terminal'], browser: ['globe', 'Browser'], helpers: ['helpers', 'Helpers'], tasks: ['tasks', 'Tasks'], requests: ['todo', 'Requests'] };
+export const VIEW_LABELS = { rex: ['desktop', 'Rex'], terminal: ['terminal', 'Terminal'], browser: ['globe', 'Browser'], helpers: ['helpers', 'Helpers'], tasks: ['tasks', 'Tasks'], requests: ['todo', 'Requests'] };
 
 // Set a style variable only when it changes (each change wakes the
 // browser's slot check).
