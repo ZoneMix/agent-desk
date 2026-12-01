@@ -61,6 +61,7 @@ type Engine struct {
 	queue        *outbox // messages waiting for their agents (queue.go)
 	refresh      chan struct{}
 	modes        map[string]modeOverride
+	choices      map[string]choiceOverride
 	// Usage: status line reports by Claude session ID, the plan, token totals.
 	usage  map[string]usage.Session
 	plan   usage.Plan
@@ -97,6 +98,16 @@ type modeOverride struct {
 	mode, transcriptMode string
 }
 
+// choiceOverride is a model or effort chosen via API or read off an agy footer.
+// Until the transcript records a newer model or effort, this wins.
+type choiceOverride struct {
+	model      string
+	modelSeen  int
+	effort     string
+	effortSet  bool
+	effortSeen int
+}
+
 func NewEngine(hub *live.Hub) *Engine {
 	a, err := store.LoadArchive()
 	if err != nil {
@@ -105,7 +116,7 @@ func NewEngine(hub *live.Hub) *Engine {
 	e := &Engine{
 		scripts: map[string]transcript.Transcript{}, paths: map[string]string{}, prompts: map[string]*screen.Prompt{},
 		archive: a, reader: transcript.NewReader(), hub: hub, subs: map[chan Event]bool{}, refresh: make(chan struct{}, 1),
-		modes: map[string]modeOverride{}, suggests: map[string]suggestState{}, closing: map[string]bool{}, shells: map[string]shellRef{},
+		modes: map[string]modeOverride{}, choices: map[string]choiceOverride{}, suggests: map[string]suggestState{}, closing: map[string]bool{}, shells: map[string]shellRef{},
 		openingShell: map[string]bool{}, startingOrch: map[string]bool{}, lastStates: map[string]string{}, eventCh: make(chan struct{}),
 	}
 	e.tokens, e.usage = transcript.NewTokens(), map[string]usage.Session{}
@@ -178,6 +189,107 @@ func (e *Engine) modeFor(key string, t transcript.Transcript) string {
 		return t.Meta.Mode
 	}
 	return o.mode
+}
+
+func (e *Engine) setModeIfNotBypass(key, mode string) {
+	if mode == "" {
+		return
+	}
+	e.mu.Lock()
+	changed := false
+	if e.modes[key].mode != bypassMode {
+		e.modes[key] = modeOverride{mode: mode, transcriptMode: e.scripts[key].Meta.Mode}
+		changed = true
+	}
+	e.mu.Unlock()
+	if changed {
+		e.publish()
+	}
+}
+
+// SetModel records a model override until the transcript records another turn.
+func (e *Engine) SetModel(key, model string) {
+	if model == "" {
+		return
+	}
+	e.mu.Lock()
+	o := e.choices[key]
+	o.model = model
+	o.modelSeen = e.scripts[key].Meta.ModelSeen
+	e.choices[key] = o
+	e.mu.Unlock()
+	e.publish()
+}
+
+// SetEffort records an effort override until the transcript records another turn.
+func (e *Engine) SetEffort(key, effort string) {
+	if effort == "" {
+		return
+	}
+	e.mu.Lock()
+	o := e.choices[key]
+	o.effort = effort
+	o.effortSet = true
+	o.effortSeen = e.scripts[key].Meta.EffortSeen
+	e.choices[key] = o
+	e.mu.Unlock()
+	e.publish()
+}
+
+// SetChoice records model and optional effort overrides together.
+func (e *Engine) SetChoice(key, model, effort string, hasEffort bool) {
+	if model == "" && !hasEffort {
+		return
+	}
+	e.mu.Lock()
+	o := e.choices[key]
+	meta := e.scripts[key].Meta
+	if model != "" {
+		o.model = model
+		o.modelSeen = meta.ModelSeen
+	}
+	if hasEffort {
+		o.effort = effort
+		o.effortSet = true
+		o.effortSeen = meta.EffortSeen
+	}
+	e.choices[key] = o
+	e.mu.Unlock()
+	e.publish()
+}
+
+func (e *Engine) modelFor(key string, t transcript.Transcript) string {
+	o, ok := e.choices[key]
+	if !ok || o.model == "" {
+		return t.Meta.Model
+	}
+	if o.modelSeen != t.Meta.ModelSeen {
+		o.model = ""
+		if !o.effortSet {
+			delete(e.choices, key)
+		} else {
+			e.choices[key] = o
+		}
+		return t.Meta.Model
+	}
+	return o.model
+}
+
+func (e *Engine) effortFor(key string, t transcript.Transcript) string {
+	o, ok := e.choices[key]
+	if !ok || !o.effortSet {
+		return t.Meta.Effort
+	}
+	if o.effortSeen != t.Meta.EffortSeen {
+		o.effort, o.effortSet = "", false
+		if o.model == "" {
+			delete(e.choices, key)
+		} else {
+			e.choices[key] = o
+		}
+		return t.Meta.Effort
+	}
+	return o.effort
 }
 
 // Run follows events until ctx ends.
@@ -299,6 +411,7 @@ func (e *Engine) reindexLocked() {
 	e.paths = paths
 	pruneKeys(e.scripts, paths)
 	pruneKeys(e.modes, paths)
+	pruneKeys(e.choices, paths)
 	pruneKeys(e.suggests, paths)
 	pruneKeys(e.closing, blocks)
 	e.reindexTasksLocked()
@@ -375,7 +488,7 @@ func (e *Engine) Desktop(key string) (desktop.Session, bool) {
 }
 
 // capturePrompts reads the screens of agents that may be asking something,
-// only while someone is watching.
+// and agy panes for footer mode, model, and effort, while someone is watching.
 func (e *Engine) capturePrompts() {
 	e.mu.Lock()
 	if len(e.subs) == 0 {
@@ -387,40 +500,53 @@ func (e *Engine) capturePrompts() {
 		if !a.InPane {
 			continue
 		}
-		key := "agent:" + a.BlockID
-		// agy transcripts do not record execution mode, so also sample idle agy
-		// panes until their status-bar mode is known.
-		if a.State == "blocked" || a.State == "working" || (a.Agent == "agy" && e.modes[key].mode == "") {
+		if a.State == "blocked" || a.State == "working" || a.Agent == "agy" {
 			watch = append(watch, a)
 		}
 	}
 	e.mu.Unlock()
 	next := map[string]*screen.Prompt{}
-	agyModes := map[string]string{}
+	agyFooters := map[string]screen.AgyFooter{}
 	for _, a := range watch {
-		if text, err := agents.Capture(a); err == nil {
-			key := "agent:" + a.BlockID
-			if a.State == "blocked" || a.State == "working" {
-				if p := screen.ParsePrompt(text); p != nil {
-					next[key] = p
-				}
+		text, err := agents.Capture(a)
+		if err != nil {
+			continue
+		}
+		key := "agent:" + a.BlockID
+		if a.State == "blocked" || a.State == "working" {
+			if p := screen.ParsePrompt(text); p != nil {
+				next[key] = p
 			}
-			if a.Agent == "agy" {
-				if fm := screen.FooterMode(text); fm != "" {
-					agyModes[key] = fm
-				}
+		}
+		if a.Agent == "agy" {
+			if f := screen.ParseAgyFooter(text); f.Mode != "" || f.Model != "" {
+				agyFooters[key] = f
 			}
 		}
 	}
 	e.mu.Lock()
 	e.prompts = next
-	for key, fm := range agyModes {
-		if e.modes[key].mode != bypassMode {
-			e.modes[key] = modeOverride{mode: fm, transcriptMode: e.scripts[key].Meta.Mode}
-		}
+	for key, f := range agyFooters {
+		e.applyAgyFooterLocked(key, f)
 	}
 	e.mu.Unlock()
 	e.publish()
+}
+
+func (e *Engine) applyAgyFooterLocked(key string, f screen.AgyFooter) {
+	t := e.scripts[key]
+	if f.Mode != "" && e.modes[key].mode != bypassMode {
+		e.modes[key] = modeOverride{mode: f.Mode, transcriptMode: t.Meta.Mode}
+	}
+	if f.Model != "" && (e.modelFor(key, t) != f.Model || e.effortFor(key, t) != f.Effort) {
+		e.choices[key] = choiceOverride{
+			model:      f.Model,
+			modelSeen:  t.Meta.ModelSeen,
+			effort:     f.Effort,
+			effortSet:  true,
+			effortSeen: t.Meta.EffortSeen,
+		}
+	}
 }
 
 // State is everything the sidebar and headers need.
@@ -432,11 +558,14 @@ func (e *Engine) State() map[string]any {
 	for _, a := range e.agents {
 		key := "agent:" + a.BlockID
 		_, archived := e.archive[a.ArchiveKey()]
-		v := agentView(a, e.scripts[key], archived, e.prompts[key])
+		t := e.scripts[key]
+		v := agentView(a, t, archived, e.prompts[key])
 		if !a.FrontDesk {
-			v.Title = e.titleForLocked(a.Agent, a.AgentSessionID, key, e.scripts[key], a.Project)
+			v.Title = e.titleForLocked(a.Agent, a.AgentSessionID, key, t, a.Project)
 		}
-		v.Mode = e.modeFor(key, e.scripts[key])
+		v.Mode = e.modeFor(key, t)
+		v.Model = e.modelFor(key, t)
+		v.Effort = e.effortFor(key, t)
 		if m, ok := members[key]; ok {
 			v.ProjectID, v.ThreadID, v.Role = m[0], m[1], m[2]
 			v.Title = e.memberTitleLocked(m[0], m[1], v.Title)

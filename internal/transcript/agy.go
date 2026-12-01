@@ -82,6 +82,8 @@ func parseAgyLine(line string, t Transcript, msgs []Message) (Transcript, []Mess
 	}
 	if st.Model != "" {
 		t.Meta.Model, t.Meta.Effort = splitAgyModel(st.Model)
+		t.Meta.ModelSeen++
+		t.Meta.EffortSeen++
 	}
 	if st.Type == agyResult {
 		return t, attachAgyResult(msgs, st)

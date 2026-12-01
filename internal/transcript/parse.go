@@ -304,15 +304,19 @@ func metaOf(rec record, m Meta) Meta {
 		m.Mode = rec.Mode
 	case rec.Type == "assistant" && rec.Message != nil && rec.Message.Model != "":
 		m.Model = rec.Message.Model
+		m.ModelSeen++
 		if rec.Effort != "" {
 			m.Effort = rec.Effort
+			m.EffortSeen++
 		}
 	case rec.Type == "user" && rec.Message != nil && interrupted(rec.Message.Content):
 		m.InterruptedAt = rec.Timestamp
 	case rec.Type == "assistant" && rec.ModelID != "":
 		m.Model = rec.ModelID
+		m.ModelSeen++
 		if rec.Reasoning != "" {
 			m.Effort = rec.Reasoning
+			m.EffortSeen++
 		}
 	}
 	return m

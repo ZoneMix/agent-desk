@@ -103,36 +103,132 @@ func FooterMode(text string) string {
 	return agyFooterMode(lines)
 }
 
-// agyFooterMode reads Antigravity CLI's bottom status bar, e.g.:
-// "auto <sep> Gemini 4 Neon <sep> xhigh" or "Gemini 4 Neon <sep> xhigh" (manual/default).
-func agyFooterMode(lines []string) string {
+// AgyFooter holds the mode, canonical model ID, and effort parsed from
+// Antigravity CLI's bottom status bar.
+type AgyFooter struct {
+	Mode   string
+	Model  string
+	Effort string
+}
+
+var (
+	agyMultiSpace = regexp.MustCompile(`\s{2,}`)
+	agyModelNames = map[string]string{
+		"gemini 4 neon":         "gemini-4-neon",
+		"gemini 4 carbon":       "gemini-4-carbon",
+		"gemini 4 argon":        "gemini-4-argon",
+		"gemini 4 hydrogen":     "gemini-4-hydrogen",
+		"gemini 3.8 flash":      "gemini-3.8-flash",
+		"claude opus 5.5":       "claude-opus-5-5",
+		"claude sonnet 5.5":     "claude-sonnet-5-5",
+		"gpt-oss 120b":          "gpt-oss-120b",
+		"orchestrator (neon)":   "gemini-pro-orchestrator-neon",
+		"orchestrator (carbon)": "gemini-pro-orchestrator",
+		"orchestrator (argon)":  "gemini-pro-orchestrator-argon",
+		"orchestrator":          "gemini-pro-orchestrator",
+	}
+)
+
+// ParseAgyFooter reads Antigravity CLI's bottom status bar from the last 4 lines.
+func ParseAgyFooter(text string) AgyFooter {
+	lines := strings.Split(text, "\n")
+	if len(lines) > 4 {
+		lines = lines[len(lines)-4:]
+	}
 	const sep = " \u00b7 "
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimSpace(lines[i])
 		if !strings.Contains(line, sep) {
 			continue
 		}
-		parts := strings.Split(line, sep)
-		leftFields := strings.Fields(strings.ToLower(parts[0]))
-		if len(leftFields) > 0 {
-			switch leftFields[len(leftFields)-1] {
-			case "auto":
-				return "auto"
-			case "plan":
-				return "plan"
-			case "accept-edits":
-				return "acceptEdits"
-			}
+		if f, ok := parseAgyFooterLine(line, sep); ok {
+			return f
 		}
-		last := strings.ToLower(strings.TrimSpace(parts[len(parts)-1]))
-		switch last {
-		case "low", "medium", "high", "xhigh", "max":
-			return "manual"
+	}
+	return AgyFooter{}
+}
+
+func parseAgyFooterLine(line, sep string) (AgyFooter, bool) {
+	parts := strings.Split(line, sep)
+	head := lastSegment(parts[0])
+	if mode := agyModeName(head); mode != "" {
+		var modelPart, effortPart string
+		if len(parts) > 1 {
+			modelPart = parts[1]
 		}
-		lower := strings.ToLower(line)
-		if strings.HasPrefix(lower, "? for shortcuts") || strings.HasPrefix(lower, "esc to cancel") {
-			return "manual"
+		if len(parts) > 2 {
+			effortPart = parts[2]
+		}
+		model, embedded := parseAgyModelLabel(modelPart)
+		effort := agyEffortName(effortPart)
+		if effort == "" {
+			effort = embedded
+		}
+		return AgyFooter{Mode: mode, Model: model, Effort: effort}, true
+	}
+	model, embedded := parseAgyModelLabel(head)
+	effort := ""
+	if len(parts) > 1 {
+		effort = agyEffortName(parts[1])
+	}
+	if effort == "" {
+		effort = agyEffortName(parts[len(parts)-1])
+	}
+	if effort == "" {
+		effort = embedded
+	}
+	lower := strings.ToLower(line)
+	hasHint := strings.HasPrefix(lower, "? for shortcuts") || strings.HasPrefix(lower, "esc to cancel")
+	if model == "" && effort == "" && !hasHint {
+		return AgyFooter{}, false
+	}
+	return AgyFooter{Mode: "manual", Model: model, Effort: effort}, true
+}
+
+func lastSegment(s string) string {
+	segs := agyMultiSpace.Split(strings.TrimSpace(s), -1)
+	for i := len(segs) - 1; i >= 0; i-- {
+		if t := strings.TrimSpace(segs[i]); t != "" {
+			return t
 		}
 	}
 	return ""
+}
+
+func agyModeName(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "auto":
+		return "auto"
+	case "plan":
+		return "plan"
+	case "accept-edits":
+		return "acceptEdits"
+	}
+	return ""
+}
+
+func agyEffortName(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "low", "medium", "high", "xhigh", "max":
+		return strings.ToLower(strings.TrimSpace(s))
+	}
+	return ""
+}
+
+func parseAgyModelLabel(s string) (model, effort string) {
+	norm := strings.ToLower(strings.TrimSpace(s))
+	for _, eff := range []string{"low", "medium", "high", "xhigh", "max"} {
+		suffix := " (" + eff + ")"
+		if strings.HasSuffix(norm, suffix) {
+			norm = strings.TrimSpace(strings.TrimSuffix(norm, suffix))
+			effort = eff
+			break
+		}
+	}
+	return agyModelNames[norm], effort
+}
+
+// agyFooterMode reads Antigravity CLI's bottom status bar mode via ParseAgyFooter.
+func agyFooterMode(lines []string) string {
+	return ParseAgyFooter(strings.Join(lines, "\n")).Mode
 }

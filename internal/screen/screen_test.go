@@ -74,3 +74,73 @@ func TestFooterMode(t *testing.T) {
 		}
 	}
 }
+
+func TestParseAgyFooter(t *testing.T) {
+	const sep = " \u00b7 "
+	cases := []struct {
+		name   string
+		screen string
+		want   AgyFooter
+	}{
+		{
+			name:   "auto with Claude Opus 5.5 and medium",
+			screen: "? for shortcuts        auto" + sep + "Claude Opus 5.5" + sep + "medium",
+			want:   AgyFooter{Mode: "auto", Model: "claude-opus-5-5", Effort: "medium"},
+		},
+		{
+			name:   "plan with Gemini 4 Neon and xhigh",
+			screen: "? for shortcuts        plan" + sep + "Gemini 4 Neon" + sep + "xhigh",
+			want:   AgyFooter{Mode: "plan", Model: "gemini-4-neon", Effort: "xhigh"},
+		},
+		{
+			name:   "accept-edits with Gemini 4 Carbon and high",
+			screen: "? for shortcuts        accept-edits" + sep + "Gemini 4 Carbon" + sep + "high",
+			want:   AgyFooter{Mode: "acceptEdits", Model: "gemini-4-carbon", Effort: "high"},
+		},
+		{
+			name:   "manual with Gemini 4 Neon and xhigh",
+			screen: "? for shortcuts        Gemini 4 Neon" + sep + "xhigh",
+			want:   AgyFooter{Mode: "manual", Model: "gemini-4-neon", Effort: "xhigh"},
+		},
+		{
+			name:   "manual with Orchestrator (Neon) and empty effort",
+			screen: "? for shortcuts        Orchestrator (Neon)" + sep + "project",
+			want:   AgyFooter{Mode: "manual", Model: "gemini-pro-orchestrator-neon", Effort: ""},
+		},
+		{
+			name:   "auto with Orchestrator (Neon) and no effort segment",
+			screen: "esc to cancel          auto" + sep + "Orchestrator (Neon)",
+			want:   AgyFooter{Mode: "auto", Model: "gemini-pro-orchestrator-neon", Effort: ""},
+		},
+		{
+			name:   "narrow terminal auto without left hint",
+			screen: "auto" + sep + "Claude Opus 5.5" + sep + "medium",
+			want:   AgyFooter{Mode: "auto", Model: "claude-opus-5-5", Effort: "medium"},
+		},
+		{
+			name:   "narrow terminal manual without left hint",
+			screen: "Gemini 4 Neon" + sep + "xhigh",
+			want:   AgyFooter{Mode: "manual", Model: "gemini-4-neon", Effort: "xhigh"},
+		},
+		{
+			name:   "trailing effort suffix in model label",
+			screen: "auto" + sep + "Gemini 4 Hydrogen (Max)",
+			want:   AgyFooter{Mode: "auto", Model: "gemini-4-hydrogen", Effort: "max"},
+		},
+		{
+			name:   "orchestrator carbon and argon variants",
+			screen: "plan" + sep + "Orchestrator (Argon)",
+			want:   AgyFooter{Mode: "plan", Model: "gemini-pro-orchestrator-argon", Effort: ""},
+		},
+		{
+			name:   "plain output",
+			screen: "just some output\nnothing here",
+			want:   AgyFooter{},
+		},
+	}
+	for _, c := range cases {
+		if got := ParseAgyFooter(c.screen); got != c.want {
+			t.Errorf("%s: ParseAgyFooter = %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}

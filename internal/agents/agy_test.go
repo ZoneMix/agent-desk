@@ -72,3 +72,19 @@ func TestAroundAgySettingsRestoresDefault(t *testing.T) {
 		t.Fatalf("settings.json = %q, want restored %q", got, orig)
 	}
 }
+
+func TestAgyLabelForOrchestrators(t *testing.T) {
+	cases := []struct {
+		id, want string
+	}{
+		{"gemini-pro-orchestrator-neon", "Orchestrator (Neon)"},
+		{"gemini-pro-orchestrator", "Orchestrator (Carbon)"},
+		{"gemini-pro-orchestrator-argon", "Orchestrator (Argon)"},
+		{"gemini-4-neon-xhigh", "Gemini 4 Neon"},
+	}
+	for _, c := range cases {
+		if got := agyLabelFor(c.id); got != c.want {
+			t.Errorf("agyLabelFor(%q) = %q, want %q", c.id, got, c.want)
+		}
+	}
+}

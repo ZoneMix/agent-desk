@@ -41,9 +41,9 @@ var agyModelSearch = map[string]string{
 	"claude-opus-5-5":              "Claude Opus 5.5",
 	"claude-sonnet-5-5":            "Claude Sonnet 5.5",
 	"gpt-oss-120b":                 "GPT-OSS 120B",
-	"gemini-pro-orchestrator-neon": "Orchestrator",
-	"gemini-pro-orchestrator":      "Orchestrator",
-	"gemini-pro-orchestrator-argon": "Orchestrator",
+	"gemini-pro-orchestrator-neon":  "Orchestrator (Neon)",
+	"gemini-pro-orchestrator":       "Orchestrator (Carbon)",
+	"gemini-pro-orchestrator-argon": "Orchestrator (Argon)",
 }
 
 func agyLabelFor(model string) string {

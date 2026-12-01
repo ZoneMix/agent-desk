@@ -237,7 +237,29 @@ func (s *Server) chatSetting(what string, valid func(string) bool, set func(agen
 		}
 		logAction(r, "set "+what, q.Key, q.Value)
 		defer s.engine.Poke()
-		return ok(s.engine.withQueueHeld(q.Key, func() error { return set(a, q.Value) }))
+		if err := s.engine.withQueueHeld(q.Key, func() error { return set(a, q.Value) }); err != nil {
+			return ok(err)
+		}
+		s.recordChatSetting(a, q.Key, what, q.Value)
+		return ok(nil)
+	}
+}
+
+func (s *Server) recordChatSetting(a agents.Agent, key, what, value string) {
+	if a.Agent == "agy" {
+		if text, err := agents.Capture(a); err == nil {
+			if f := screen.ParseAgyFooter(text); f.Model != "" {
+				s.engine.SetChoice(key, f.Model, f.Effort, true)
+				s.engine.setModeIfNotBypass(key, f.Mode)
+				return
+			}
+		}
+	}
+	switch what {
+	case "model":
+		s.engine.SetModel(key, value)
+	case "effort":
+		s.engine.SetEffort(key, value)
 	}
 }
 

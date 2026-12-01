@@ -43,6 +43,14 @@ func TestParseAgy(t *testing.T) {
 	if tr.Meta.Model != "gemini-4-neon" || tr.Meta.Effort != "high" || tr.LastTS != "2026-11-29T23:11:04Z" {
 		t.Errorf("meta model %q effort %q last %q", tr.Meta.Model, tr.Meta.Effort, tr.LastTS)
 	}
+	if tr.Meta.ModelSeen != 2 || tr.Meta.EffortSeen != 2 {
+		t.Errorf("meta counters ModelSeen=%d EffortSeen=%d, want 2, 2", tr.Meta.ModelSeen, tr.Meta.EffortSeen)
+	}
+	// Fixed-effort model clears effort and increments EffortSeen too.
+	tr2 := parseLines([]string{`{"step_index":6,"type":"PLANNER_RESPONSE","model":"gemini-pro-orchestrator-neon","content":"ok"}`}, AgyAgent, tr)
+	if tr2.Meta.Model != "gemini-pro-orchestrator-neon" || tr2.Meta.Effort != "" || tr2.Meta.ModelSeen != 3 || tr2.Meta.EffortSeen != 3 {
+		t.Errorf("after fixed-effort turn: %+v", tr2.Meta)
+	}
 	if Title(tr) != "Run pwd please" {
 		t.Errorf("title = %q", Title(tr))
 	}

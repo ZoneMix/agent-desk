@@ -33,7 +33,7 @@ func (e *Engine) contextTarget(key string) (dir, model string, used, window int,
 		if "agent:"+a.BlockID != key || a.Agent != "claude" {
 			continue
 		}
-		dir, model = a.Cwd, e.scripts[key].Meta.Model
+		dir, model = a.Cwd, e.modelFor(key, e.scripts[key])
 		if s, found := e.usage[a.AgentSessionID]; found && a.AgentSessionID != "" {
 			used, window = s.ContextUsed, s.ContextSize
 		}
@@ -74,9 +74,9 @@ func (s *Server) contextUse(r *http.Request, _ request) (any, error) {
 	return breakdown(o, used, window), nil
 }
 
-// modelOf is the model a chat's transcript last used.
+// modelOf is the model a chat is currently using.
 func (e *Engine) modelOf(key string) string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.scripts[key].Meta.Model
+	return e.modelFor(key, e.scripts[key])
 }

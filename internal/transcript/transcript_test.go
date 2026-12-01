@@ -67,7 +67,7 @@ func TestRead(t *testing.T) {
 				{Kind: KindUser, Text: "All tests pass", From: "demo-thread", TS: "T5"},
 				{Kind: KindUser, Text: "[Request interrupted by user]", TS: "T6"},
 			},
-			meta: Meta{Model: "claude-opus-5-5", InterruptedAt: "T6"},
+			meta: Meta{Model: "claude-opus-5-5", InterruptedAt: "T6", ModelSeen: 1},
 		},
 		{
 			name:  "grok",
@@ -82,14 +82,14 @@ func TestRead(t *testing.T) {
 				{Kind: KindAssistant, Text: "Reading it."},
 				{Kind: KindTool, Tools: []Tool{{Name: "read_file", Summary: "main.go"}}},
 			},
-			meta: Meta{Model: "grok-4.7", Effort: "high"},
+			meta: Meta{Model: "grok-4.7", Effort: "high", ModelSeen: 1, EffortSeen: 1},
 		},
 		{
 			name:  "helper transcript is all sidechain",
 			agent: HelperAgent,
 			lines: []string{sidechainLine},
 			want:  []Message{{Kind: KindAssistant, Text: "Helper finished.", TS: "T9"}},
-			meta:  Meta{Model: "claude-haiku-5-5"},
+			meta:  Meta{Model: "claude-haiku-5-5", ModelSeen: 1},
 		},
 	}
 	for _, c := range cases {

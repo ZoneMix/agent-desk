@@ -71,6 +71,8 @@ type Message struct {
 type Meta struct {
 	CustomTitle, AgentName, Model, Effort, Mode string
 	InterruptedAt                               string // when you last pressed Esc to stop a turn (Claude records no hook for it)
+	ModelSeen                                   int    `json:"-"`
+	EffortSeen                                  int    `json:"-"`
 }
 
 type Transcript struct {
