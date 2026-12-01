@@ -1,0 +1,79 @@
+/* Requests: the header chip, the side panel's Requests view and a
+   project's roll-up. Motion comes from the shared variables in styles.css. */
+
+.requests-chip { gap: 5px; margin-right: 4px; padding: 3px 9px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.requests-chip.all-done { color: var(--done); }
+.phone .requests-chip { padding: 3px 7px; }
+
+.panel-body > .rq { flex: 1; min-height: 0; }
+.rq { display: flex; flex-direction: column; min-height: 0; }
+.rq-body { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; padding: 10px 10px 16px; }
+
+/* Progress and the Open / All filter */
+.rq-head { display: flex; align-items: center; gap: 12px; padding: 2px 4px 4px; }
+.rq-progress { display: grid; flex: 1; gap: 6px; min-width: 0; }
+.rq-count { color: var(--muted); font-size: 12.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.rq-bar { position: relative; height: 4px; overflow: hidden; border-radius: 999px; background: var(--hover); }
+.rq-fill { position: absolute; inset: 0; border-radius: inherit; background: var(--done); transform: scaleX(var(--share, 0)); transform-origin: left center; transition: transform var(--dur-slow) var(--ease-out); }
+.rq-filter { display: flex; flex: none; padding: 2px; border-radius: 8px; background: var(--hover); }
+.rq-filter-btn { padding: 2px 10px; border-radius: 6px; color: var(--muted); font-size: 12px; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.rq-filter-btn.on { background: var(--raised); color: var(--text); box-shadow: 0 1px 2px rgb(15 17 21 / 10%); }
+
+/* Rows */
+.rq-list { display: grid; gap: 2px; }
+.rq-entry { display: grid; gap: 2px; }
+.rq-parts { display: grid; gap: 2px; margin-left: 18px; padding-left: 8px; border-left: 1px solid var(--border); }
+.rq-row { position: relative; display: flex; align-items: flex-start; gap: 10px; padding: 8px 8px 8px 6px; border-radius: 10px; transition: background-color var(--dur-fast) var(--ease-out), opacity var(--dur) var(--ease-out); }
+.rq-row:hover { background: var(--hover); }
+.rq-main { display: grid; flex: 1; gap: 4px; min-width: 0; }
+.rq-text { color: var(--prose); white-space: pre-wrap; overflow-wrap: anywhere; }
+.rq-text.clamped { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.rq-more { margin-top: 2px; color: var(--accent); font-size: 12px; }
+.rq-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--faint); font-size: 12px; }
+.rq-id { font-variant-numeric: tabular-nums; }
+.rq-tag { padding: 0 6px; border-radius: 5px; background: var(--hover); color: var(--muted); font-size: 11px; }
+.rq-note { display: flex; gap: 6px; padding: 5px 8px; border-radius: 8px; background: var(--surface); color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.rq-note-by { flex: none; color: var(--faint); font-weight: 600; }
+.rq-row.is-done .rq-text { color: var(--muted); }
+.rq-row.is-dropped .rq-text { color: var(--faint); text-decoration: line-through; text-decoration-color: var(--border-strong); }
+.rq-edit { flex: none; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.rq-row:hover .rq-edit, .rq-edit:focus-visible { opacity: 1; }
+.phone .rq-edit { opacity: 1; }
+
+/* The status chip: a menu to change it */
+.rq-status { display: inline-flex; flex: none; align-items: center; gap: 5px; min-width: 86px; margin-top: 1px; padding: 2px 8px; border-radius: 999px; background: var(--hover); color: var(--muted); font-size: 11.5px; font-weight: 600; white-space: nowrap; transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out); }
+.rq-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; transition: background-color var(--dur) var(--ease-out); }
+.rq-status.st-open { background: transparent; box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--muted); }
+.rq-status.st-open .rq-dot { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
+.rq-status.st-doing { background: var(--working-soft); color: var(--working); }
+.rq-status.st-doing .rq-dot { animation: pulse 1.4s ease-in-out infinite; }
+.rq-status.st-done { background: var(--done-soft); color: var(--done); }
+.rq-status.st-dropped { color: var(--faint); }
+.rq-status:hover { filter: brightness(.97); }
+
+/* Editing a request's words */
+.rq-editing { display: grid; gap: 6px; }
+.rq-editbox { width: 100%; min-height: 64px; padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--raised); resize: vertical; outline: none; }
+.rq-editbox:focus { border-color: var(--accent); }
+.rq-edit-actions { display: flex; justify-content: flex-end; gap: 6px; }
+
+/* Earlier messages, adding by hand, the keep-working switches */
+.rq-earlier { padding: 2px 4px; }
+.rq-earlier > summary { display: flex; align-items: center; gap: 6px; padding: 6px 4px; color: var(--muted); font-size: 12.5px; cursor: pointer; list-style: none; }
+.rq-earlier > summary::-webkit-details-marker { display: none; }
+.rq-earlier > summary .icon { transform: rotate(-90deg); transition: transform var(--dur) var(--ease-out); }
+.rq-earlier[open] > summary .icon { transform: none; }
+.rq-add { display: flex; align-items: center; gap: 8px; margin-top: 2px; padding: 6px 10px; border: 1px dashed var(--border-strong); border-radius: 10px; color: var(--faint); transition: border-color var(--dur-fast) var(--ease-out); }
+.rq-add:focus-within { border-color: var(--accent); border-style: solid; }
+.rq-add-input { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; }
+.rq-switches { display: grid; gap: 6px; margin-top: auto; padding: 10px 6px 2px; border-top: 1px solid var(--border); }
+.rq-switch { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; cursor: pointer; }
+.rq-switch input { margin: 0; accent-color: var(--accent); }
+.rq-switch.sub { padding-left: 22px; font-size: 12px; }
+.rq-error { margin: 0; padding: 6px 8px; border-radius: 8px; background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); font-size: 12.5px; }
+
+/* A project's roll-up: one group per chat */
+.rq-group { display: grid; gap: 4px; }
+.rq-group-head { display: flex; align-items: baseline; gap: 8px; padding: 6px 6px 2px; }
+.rq-group-title { min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.rq-group-count { margin-left: auto; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }

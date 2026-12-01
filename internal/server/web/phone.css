@@ -1,0 +1,45 @@
+/* Phone layout: html.phone, set by phone.js below 720 page pixels. The
+   sidebar is a drawer over a scrim, the header is one row, the projects
+   panel fills the window, and one pane shows at a time. */
+.phone .app, .phone .app.no-sidebar { grid-template-columns: minmax(0, 1fr); }
+.phone .sidebar { position: fixed; top: 0; bottom: 0; left: 0; z-index: 20; width: min(320px, 86%); visibility: hidden; transform: translateX(-100%); box-shadow: var(--shadow); transition: transform .22s ease, visibility 0s linear .22s; }
+.phone .app.drawer-open .sidebar { visibility: visible; transform: none; transition: transform .22s ease; }
+.phone .resizer { display: none; }
+.scrim { display: none; }
+.phone .app.drawer-open .scrim { display: block; position: fixed; inset: 0; z-index: 19; background: rgb(0 0 0 / 40%); }
+.phone .app > .show-sidebar { display: grid; top: 11px; left: 6px; }
+.mac.phone .app > .show-sidebar { top: calc(var(--mac-head) + 2px); }
+
+/* One-row header: title, model chip, state, and the menu for the rest */
+.phone .pane-head, .phone .project-main .pane-head { min-height: 52px; padding: 8px 8px 8px 12px; gap: 6px; }
+.phone .panes > .pane:first-child .pane-head, .phone .project-main .pane-head { padding-left: 42px; }
+.phone .head-main { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.phone .head-main h1 { flex: 1 1 auto; min-width: 0; font-size: 15px; }
+.phone .head-sub { flex: 0 0 auto; margin-top: 0; }
+/* The composer chip still shows the effort; the header keeps the model. */
+.phone .head-sub .sub, .phone .head-sub .effort-chip, .phone .head-mode, .phone .head-tag { display: none; }
+.phone .head-side { gap: 0; }
+.phone .pill { margin-right: 2px; padding: 2px 8px; font-size: 12px; }
+/* The Mac window keeps its title bar (traffic lights) above the header. */
+.mac.phone .pane-head, .mac.phone .project-main .pane-head, .mac.phone .panel-head { padding-top: var(--mac-head); min-height: calc(var(--mac-head) + 42px); }
+
+/* Conversation and composer */
+.phone .messages { padding: 12px 14px 20px; gap: 12px; }
+.phone .msg.user { max-width: 92%; }
+.phone .prose { font-size: calc(14.5px * var(--font-scale)); }
+.phone .pane-foot { padding: 0 8px 8px; }
+.phone .queue { --queue-rows: 3.5; } /* a shorter queue list leaves room for the chat */
+.phone .composer { padding: 8px 8px 6px 10px; border-radius: 14px; }
+.phone .composer-bar { gap: 2px; }
+.phone .composer-bar .chip.small { padding: 3px 6px; }
+.phone .banner { flex-wrap: wrap; }
+
+/* Projects panel: the whole window, closed with its x */
+.phone .project-panel { position: absolute; inset: 0; z-index: 8; width: auto; max-width: none; margin-right: 0; border-left: 0; box-shadow: none; transform: translateX(100%); }
+.phone .panel-open .project-panel { transform: none; }
+.phone .panel-resizer { display: none; }
+.phone .panel-head { min-height: 52px; padding: 8px; }
+
+/* Dialogs */
+.phone .field-row { grid-template-columns: 1fr; }
+.phone .dialog-body { padding: 16px; }

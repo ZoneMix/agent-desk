@@ -1,0 +1,116 @@
+/* The side panel for any chat (Terminal, Browser, Helpers, Tasks; one view
+   or several, stacked or side by side), the live terminal view, the
+   browser's slot, the helpers and tasks lists, a helper's conversation,
+   and the helper and task counts. */
+
+/* The panel beside the chat panes. Closed, its column is there but 0 wide,
+   so opening and closing can animate the column: the chats give way
+   smoothly while the panel keeps its open width (chatpanel.js), clipped at
+   the window's edge as it slides. Only a slide animates, never a drag. */
+.panes { position: relative; }
+.panes:not(.split) { grid-template-columns: minmax(0, 1fr) 0px; }
+@media (min-width: 861px) { .panes.split { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 0px; } }
+.panes.panel-sliding { overflow: hidden; transition: grid-template-columns var(--dur-slow) var(--ease-out); }
+/* The panel keeps its chosen width only while the chat keeps 360px (720px
+   split); after that it gives way, so the chat never scrolls sideways. */
+.panes.with-panel { grid-template-columns: minmax(0, 1fr) min(var(--cpanel-width, 420px), max(300px, 100% - 360px)); }
+.panes.split.with-panel { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) min(var(--cpanel-width, 420px), max(300px, 100% - 720px)); }
+.chat-panel { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; border-left: 1px solid var(--border); background: var(--side); }
+.phone .panes.with-panel { grid-template-columns: minmax(0, 1fr); }
+.phone .chat-panel { position: absolute; inset: 0; z-index: 8; border-left: 0; }
+.phone .chat-panel .panel-resizer { display: none; }
+/* One view fills the body; several share it, stacked or side by side
+   (.cols), each a cell (.pv) with its own bar above the view and a 1px
+   divider between cells that drags (its hit area spills 4px either side)
+   or moves with the arrow keys. A cell's share is --share (chatpanel.js),
+   so a glide animates flex-grow. One view alone has no bar: its tabs sit in
+   the panel's head. */
+.chat-panel .panel-body { overflow: hidden; }
+.chat-panel .panel-body.cols { flex-direction: row; }
+.pv { display: flex; flex: var(--share, 1) 1 0; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.pv-body { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.pv-body > * { flex: 1; min-height: 0; }
+.project-panel .panel-body > .tv, .project-panel .panel-body > .hv, .project-panel .panel-body > .bv { flex: 1; min-height: 0; }
+.pv-bar { display: none; }
+.panel-body.multi .pv-bar { display: flex; flex: none; align-items: center; gap: 2px; min-height: 40px; padding: 4px 6px 4px 8px; border-bottom: 1px solid var(--border); background: var(--side); container-type: inline-size; }
+.pv-bar .tabs { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.pv-bar .tabs::-webkit-scrollbar { display: none; }
+.pv-bar .tab { flex: none; padding: 4px 8px; }
+.pv-btn { flex: none; width: 26px; height: 26px; }
+.pv-btn .icon { width: 15px; height: 15px; }
+/* A narrow view shows only its own tab, as an icon; clicking it offers the others. */
+@container (max-width: 240px) { .pv-bar .tab-label, .pv-bar .tab:not(.on) { display: none; } }
+.pv-divider { position: relative; flex: none; height: 1px; background: var(--border); cursor: row-resize; outline: none; transition: background-color var(--dur-fast) var(--ease-out); }
+.pv-divider::before { content: ""; position: absolute; inset: -4px 0; z-index: 2; }
+.cols > .pv-divider { width: 1px; height: auto; cursor: col-resize; }
+.cols > .pv-divider::before { inset: 0 -4px; }
+.pv-divider:hover, .pv-divider:focus-visible, .pv-divider.dragging { background: var(--accent); }
+.resizing-rows, .resizing-rows * { cursor: row-resize !important; user-select: none; }
+.panel-head-left { display: flex; flex: 0 1 auto; min-width: 0; }
+.panel-actions { display: flex; flex: none; align-items: center; gap: 2px; }
+
+/* The browser's slot: the Mac app lays the chat's own browser over it, its
+   address field and buttons on the bar, so the bar has the panel's colours. */
+.bv { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.bv-bar { flex: none; height: 40px; border-bottom: 1px solid var(--border); background: var(--side); }
+.bv-page { flex: 1; min-height: 0; background: var(--bg); }
+
+/* The live terminal: always dark, like the terminal itself */
+/* The theme's own background and text colours come with each screen (--tv-bg, --tv-fg). */
+.tv { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--tv-bg, var(--term-bg)); color: var(--tv-fg, var(--term-text)); outline: none; }
+/* The shell is sized to this box, so nothing scrolls sideways. */
+.tv-scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 10px 12px; }
+/* Drawn like Rex: a Nerd Font Mono keeps icons and powerline glyphs one cell
+   wide, and rows are one font line tall so box-drawing lines meet. */
+.tv-grid { position: relative; font-family: "JetBrainsMono Nerd Font Mono", "JetBrainsMono NFM", "JetBrainsMonoNL Nerd Font Mono", "SF Mono", Menlo, monospace; font-size: var(--tv-font, 12.75px); letter-spacing: 0; white-space: pre; }
+.tv-row { height: var(--tv-line, 1.25em); line-height: var(--tv-line, 1.25em); white-space: pre; }
+
+/* Helpers: the list, then one helper's conversation */
+.hv { display: flex; flex-direction: column; min-height: 0; }
+.hv-body { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; padding: 8px; }
+.hv-body:has(> .hv-scroll) { overflow: hidden; padding: 0; }
+.hv-row { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 9px 10px; border-radius: 10px; text-align: left; }
+.hv-row:hover { background: var(--hover); }
+.hv-row .status-dot { margin-top: 6px; }
+.hv-main { display: grid; flex: 1; gap: 3px; min-width: 0; }
+.hv-desc { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hv-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--faint); font-size: 12px; }
+.hp-type { padding: 0 6px; border-radius: 5px; background: var(--hover); color: var(--muted); font: 11px/1.6 var(--mono); }
+.hv-head { display: flex; align-items: flex-start; gap: 6px; padding: 8px 10px 8px 6px; border-bottom: 1px solid var(--border); }
+.hv-head .hv-main { padding-top: 3px; }
+.hv-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.hv-scroll .messages { padding: 12px 14px 18px; gap: 12px; }
+.hv-scroll .prose { font-size: calc(14px * var(--font-scale)); }
+
+/* Counts: the header chip and the sidebar badge */
+.helpers-chip { gap: 6px; margin-right: 4px; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.helpers-chip .status-dot { width: 7px; height: 7px; }
+.row-tags { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.row:hover .row-tags { visibility: hidden; }
+.row-helpers { display: inline-flex; align-items: center; gap: 2px; padding: 0 5px; border-radius: 6px; background: var(--p-work-soft); color: var(--p-work); font-size: 10.5px; font-weight: 700; }
+.row-helpers .icon.tiny { width: 11px; height: 11px; }
+.phone .helpers-chip { display: none; }
+
+/* Many tabs: the strip shrinks and scrolls; the buttons keep their place.
+   A narrow chat panel shows only the shown tab's label. */
+.panel-head .tabs { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.panel-head .tabs::-webkit-scrollbar { display: none; }
+.panel-head .tab { flex: none; padding: 4px 9px; }
+.panel-head > .icon-btn { flex: none; }
+.chat-panel .panel-head { container-type: inline-size; }
+@container (max-width: 470px) { .chat-panel .panel-head .tab:not(.on) .tab-label { display: none; } }
+.tv-closed { display: grid; justify-items: start; gap: 10px; padding: 8px 2px; color: #9aa0a8; font: 13px/1.5 var(--sans); white-space: normal; }
+.tv-closed p { margin: 0; }
+.tv-closed .btn { display: inline-flex; align-items: center; gap: 6px; border-color: rgb(255 255 255 / 16%); background: transparent; color: #e3e5e8; }
+.tv-probe { position: absolute; visibility: hidden; display: inline-block; height: auto; line-height: normal; }
+/* The cursor: a block in the text colour over the glyph, hollow when the
+   terminal doesn't have the keyboard. It doesn't blink. */
+.tv-cursor { background: var(--tv-fg, #e6e6e6) !important; color: var(--tv-bg, #16171a) !important; }
+.tv:not(:focus) .tv-cursor { background: transparent !important; color: inherit !important; box-shadow: inset 0 0 0 1px var(--tv-fg, #e6e6e6); }
+
+/* Tasks: running ones, then finished ones, each with its command */
+.tk-head { margin: 10px 10px 4px; color: var(--faint); font-size: 11.5px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; }
+.tk-head:first-child { margin-top: 4px; }
+.tk-row { display: flex; align-items: flex-start; gap: 10px; padding: 9px 10px; border-radius: 10px; }
+.tk-row .status-dot { margin-top: 6px; }
+.tk-cmd { display: -webkit-box; overflow: hidden; color: var(--muted); font: 11.5px/1.5 var(--mono); white-space: pre-wrap; word-break: break-all; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }

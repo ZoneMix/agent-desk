@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Agent Desk</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/projects.css">
+  <link rel="stylesheet" href="/controls.css">
+  <link rel="stylesheet" href="/panels.css">
+  <link rel="stylesheet" href="/requests.css">
+  <link rel="stylesheet" href="/projsettings.css">
+  <link rel="stylesheet" href="/phone.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <div class="app" id="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-top">
+        <button class="icon-btn" id="toggle-sidebar" title="Hide sidebar (cmd+\)" aria-label="Hide sidebar"></button>
+        <div class="top-spacer"></div>
+        <button class="icon-btn" id="sort" title="Sort" aria-label="Sort"></button>
+        <button class="icon-btn new" id="new-chat" title="New session" aria-label="New session"></button>
+      </div>
+      <div class="search"><input id="search" type="search" placeholder="Search" autocomplete="off" spellcheck="false"></div>
+      <nav class="list" id="list"></nav>
+      <footer class="sidebar-foot">
+        <button class="foot-btn" id="archived-toggle" title="Archived"></button>
+        <span class="foot-right">
+          <span class="conn" id="conn" title="Connection"></span>
+          <button class="icon-btn" id="settings" title="Display settings" aria-label="Display settings"></button>
+        </span>
+      </footer>
+      <div class="resizer" id="resizer" title="Drag to resize"></div>
+    </aside>
+    <main class="panes" id="panes"></main>
+    <button class="icon-btn show-sidebar" id="show-sidebar" title="Show sidebar (cmd+\)" aria-label="Show sidebar"></button>
+    <div class="scrim" id="scrim"></div>
+  </div>
+  <div id="popover-root"></div>
+  <dialog class="dialog" id="new-dialog">
+    <form method="dialog" class="dialog-body" id="new-form">
+      <h2>New session</h2>
+      <label class="field"><span>Folder</span>
+        <input id="new-dir" list="project-list" required spellcheck="false" autocomplete="off" placeholder="/Users/you/Projects/app">
+        <datalist id="project-list"></datalist>
+      </label>
+      <div class="segmented" role="radiogroup">
+        <label><input type="radio" name="agent" value="claude" checked><span>Claude Code</span></label>
+        <label><input type="radio" name="agent" value="grok"><span>Grok</span></label>
+        <label><input type="radio" name="agent" value="agy"><span>Antigravity</span></label>
+      </div>
+      <div class="bypass-choice">
+        <label class="check"><input type="checkbox" id="new-bypass"><span>Start in bypass permissions mode (runs without asking)</span></label>
+        <p class="warn" id="new-bypass-warn" hidden>It will run commands and edit files without asking you.</p>
+      </div>
+      <p class="note">It starts in its own Rex session, named after the folder.</p>
+      <div class="actions">
+        <button type="button" class="btn" id="new-cancel">Cancel</button>
+        <button type="submit" class="btn primary">Start</button>
+      </div>
+    </form>
+  </dialog>
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+</body>
+</html>

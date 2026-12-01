@@ -1,0 +1,83 @@
+#!/bin/sh
+# agentdesk: talk to the Claude Code and Grok agents running in Rex panes.
+#
+#   agentdesk list                         every agent and its state, as JSON
+#   agentdesk send TARGET MESSAGE...       type MESSAGE into the agent's prompt
+#   agentdesk ask TARGET MESSAGE...        send, wait for the turn, print the reply
+#   agentdesk wait TARGET [SINCE]          wait until the agent's turn ends
+#   agentdesk read TARGET                  the agent's last reply
+#   agentdesk focus TARGET                 show the agent's pane in Rex
+#   agentdesk key TARGET KEY               press shift+tab, escape, enter, up, down or 1-9
+#   agentdesk stop TARGET                  stop the agent by closing its pane
+#   agentdesk open DIR [claude|grok|agy]   start an agent in DIR in its own session
+#   agentdesk open DIR claude --resume ID  continue Claude session ID there, as a fork
+#
+# TARGET is agent:project (claude:homeos), a project name, or the end of a
+# block ID. MESSAGE "-" reads the message from stdin. AGENTDESK_TIMEOUT sets
+# how many seconds wait and ask wait (default 600).
+
+set -eu
+
+REX_DIR="${REX_BIN_DIR:-$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS}"
+REX="$REX_DIR/rex"
+CLI="$HOME/.config/rex/agentdesk/cli.lua"
+TIMEOUT="${AGENTDESK_TIMEOUT:-600}"
+
+usage() {
+  sed -n '3,/^$/s/^# \{0,1\}//p' "$0" >&2
+  exit 2
+}
+
+run() {
+  exec "$REX" do "$CLI" --args "$1"
+}
+
+message() {
+  if [ "$*" = "-" ]; then cat; else printf '%s' "$*"; fi
+}
+
+[ $# -ge 1 ] || usage
+cmd=$1
+shift
+
+case "$cmd" in
+  list)
+    run '{"cmd":"list"}'
+    ;;
+  read | focus | stop)
+    [ $# -eq 1 ] || usage
+    run "$(jq -nc --arg c "$cmd" --arg t "$1" '{cmd: $c, target: $t}')"
+    ;;
+  key)
+    [ $# -eq 2 ] || usage
+    run "$(jq -nc --arg t "$1" --arg k "$2" '{cmd: "key", target: $t, key: $k}')"
+    ;;
+  wait)
+    [ $# -ge 1 ] || usage
+    run "$(jq -nc --arg t "$1" --arg s "${2:-}" --argjson n "$TIMEOUT" \
+      '{cmd: "wait", target: $t, timeout: $n} + (if $s == "" then {} else {since: $s} end)')"
+    ;;
+  send | ask)
+    [ $# -ge 2 ] || usage
+    target=$1
+    shift
+    text=$(message "$@")
+    run "$(jq -nc --arg c "$cmd" --arg t "$target" --arg m "$text" --argjson n "$TIMEOUT" \
+      '{cmd: $c, target: $t, text: $m, timeout: $n}')"
+    ;;
+  open)
+    [ $# -ge 1 ] || usage
+    dir=$(cd "$1" && pwd)
+    agent=${2:-claude}
+    resume=""
+    if [ "${3:-}" = "--resume" ]; then resume=${4:-}; fi
+    run "$(jq -nc --arg d "$dir" --arg a "$agent" --arg r "$resume" \
+      '{cmd: "open", dir: $d, agent: $a} + (if $r == "" then {} else {resume: $r} end)')"
+    ;;
+  -h | --help | help)
+    usage
+    ;;
+  *)
+    usage
+    ;;
+esac

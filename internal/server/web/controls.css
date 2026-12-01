@@ -1,0 +1,202 @@
+/* The model chip and menu, the context ring and usage pop-over. */
+
+/* Model chip: the model, then its effort in muted text */
+.model-chip { min-width: 0; }
+.model-chip .mc-model { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.effort-chip span { white-space: nowrap; }
+.mode-chip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Harness colour: brand.js sets both values; --hc is this theme's. It marks
+   the harness and its current choices, never text. */
+.hx { --hc: var(--hc-light); }
+@media (prefers-color-scheme: dark) { .hx { --hc: var(--hc-dark); } }
+.hmark { width: 14px; height: 14px; flex: none; color: var(--hc, currentColor); }
+.hmark.fill { fill: currentColor; stroke: none; }
+.hmark.line { fill: none; stroke: currentColor; stroke-width: 2.8; stroke-linecap: round; stroke-linejoin: round; }
+.model-chip .mc-mark { width: 13px; height: 13px; margin-right: 1px; }
+
+/* Rich menus: checks, shortcut digits, descriptions, a side submenu */
+.popover.rm { min-width: 230px; }
+.popover.rm.rm-sub { width: 280px; }
+.rm-list { display: grid; align-content: start; gap: 1px; min-height: 0; overflow-y: auto; }
+.rm-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 12px; border-radius: 8px; text-align: left; font-size: 14px; outline: none; }
+.rm-item.active { background: var(--selected); }
+.rm-main { display: grid; flex: 1; min-width: 0; }
+.rm-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rm-desc { color: var(--faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rm-detail { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.rm-check { color: var(--accent); }
+.rm-key { min-width: 10px; color: var(--faint); font-size: 12.5px; text-align: right; font-variant-numeric: tabular-nums; }
+.rm-chev { color: var(--faint); transform: rotate(-90deg); }
+.rm-note { margin: 4px 12px 6px; color: var(--faint); font-size: 12.5px; line-height: 1.4; }
+.popover.rm .menu-divider { margin: 4px 8px; }
+.rm-head { display: flex; align-items: center; gap: 7px; padding: 6px 12px 3px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.rm-head .hmark { width: 13px; height: 13px; }
+/* A harness's current model and effort: its tint, a bar and its check. */
+.rm-item.hx { position: relative; }
+.rm-item.hx .rm-check { color: var(--hc); }
+.rm-item.hx.checked { background: color-mix(in srgb, var(--hc) 12%, transparent); }
+.rm-item.hx.checked.active { background: color-mix(in srgb, var(--hc) 20%, transparent); }
+.rm-item.hx.checked::before { content: ""; position: absolute; left: 3px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--hc); }
+
+/* The context ring beside send */
+.ring { display: grid; place-items: center; width: 28px; height: 28px; margin-right: 4px; border-radius: 50%; flex: none; }
+.ring:hover { background: var(--hover); }
+.ring-svg { width: 18px; height: 18px; }
+.ring-track { fill: none; stroke: var(--border-strong); stroke-width: 2.4; }
+.ring-fill { fill: none; stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; }
+.ring-fill.high { stroke: var(--p-needs); }
+
+/* Usage pop-over */
+.popover.usage { width: 340px; padding: 14px 16px 12px; }
+.usage-body { display: grid; gap: 9px; min-height: 0; overflow-y: auto; font-size: 13.5px; }
+.usage-body .menu-divider { margin: 3px 0; }
+.usage-body section { display: grid; gap: 9px; }
+.usage-head { display: flex; justify-content: space-between; gap: 10px; color: var(--faint); font-size: 12.5px; }
+.usage-plan { color: var(--text); font-weight: 500; }
+.usage-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.usage-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.usage-num { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.usage-num.share { min-width: 34px; text-align: right; }
+.usage-muted { margin: 0; color: var(--faint); font-size: 12.5px; line-height: 1.4; }
+.usage-ctx, .usage-limit { display: grid; gap: 5px; }
+.usage-line { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.usage-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.usage-reset { color: var(--faint); font-size: 12.5px; white-space: nowrap; }
+.usage-bar { display: block; height: 5px; border-radius: 3px; background: var(--border-strong); overflow: hidden; }
+.usage-fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.usage-fill.high { background: var(--p-needs); }
+.usage-project summary { display: flex; align-items: center; gap: 6px; list-style: none; cursor: pointer; color: var(--muted); font-size: 12.5px; }
+.usage-project summary::-webkit-details-marker { display: none; }
+.usage-project summary:hover { color: var(--text); }
+.usage-project summary .usage-num { margin-left: auto; }
+.usage-project .chev { transform: rotate(-90deg); }
+.usage-project[open] .chev { transform: none; }
+.usage-project > .usage-row, .usage-project > .usage-muted { margin-top: 8px; }
+
+/* Bypass permissions: red where it matters, and only there. */
+.btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+.btn.danger:hover { opacity: .9; }
+.dialog-text { margin: 0; color: var(--muted); line-height: 1.55; }
+.rm-item.danger .rm-label, .rm-item.danger .rm-check { color: var(--danger); }
+.rm-item.disabled { cursor: default; }
+.rm-item.disabled:not(.checked) .rm-main { opacity: .5; }
+.chip.danger { color: var(--danger); }
+.chip.small.danger { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
+.composer.bypass { border-color: color-mix(in srgb, var(--danger) 60%, var(--border-strong)); }
+.bypass-note { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; color: var(--danger); font-size: 12px; font-weight: 600; }
+.bypass-tag { display: inline-flex; align-items: center; flex: none; padding: 0 6px; border-radius: 5px; background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); font-size: 10.5px; font-weight: 700; line-height: 1.6; white-space: nowrap; }
+.gnode-kinds { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.bypass-choice { display: grid; gap: 6px; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.check input { margin: 0; accent-color: var(--danger); }
+.warn { margin: 0; color: var(--danger); font-size: 12px; }
+
+/* Images: chips in the composer, thumbnails in bubbles, and the lightbox. */
+.attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+.attach-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 260px; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--muted); font-size: 12.5px; }
+.attach-chip img { flex: none; width: 34px; height: 34px; border-radius: 7px; object-fit: cover; background: var(--hover); }
+.attach-chip .spinner { margin: 10px; }
+.attach-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.attach-open { display: inline-flex; align-items: center; gap: 8px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: zoom-in; }
+.attach-open:disabled { cursor: default; }
+.attach-open:hover .attach-label { color: var(--text); }
+.pane.dropping .composer { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.bubble-img { display: block; margin: 6px 0; padding: 0; border-radius: 10px; overflow: hidden; cursor: zoom-in; }
+.bubble-img img { display: block; max-width: min(220px, 100%); max-height: 150px; object-fit: cover; }
+.lightbox { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; align-content: center; gap: 10px; padding: 32px; background: rgb(0 0 0 / 72%); cursor: zoom-out; }
+.lightbox img { max-width: calc(100vw / var(--z, 1) - 64px); max-height: calc(100vh / var(--z, 1) - 100px); border-radius: 10px; background: #fff; box-shadow: var(--shadow); }
+.lightbox-path { padding: 3px 8px; border-radius: 6px; background: rgb(0 0 0 / 65%); color: #d7d9de; font: 12px var(--mono); }
+
+/* Renaming in place, and the suggested next prompt. */
+.inline-edit { width: 100%; min-width: 120px; padding: 1px 6px; border: 1px solid var(--accent); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+.suggest { display: flex; align-items: center; gap: 8px; max-width: var(--chat-width); margin: 0 auto 8px; padding: 6px 6px 6px 12px; border: 1px dashed var(--border-strong); border-radius: 12px; color: var(--muted); font-size: 13px; }
+.sg-label { flex: none; color: var(--faint); font-size: 11.5px; font-weight: 600; }
+.sg-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--prose); }
+.suggest .btn { flex: none; }
+
+/* The prompt card: the question, then numbered rows, nothing else. */
+:root { --pc-fill: var(--surface); }
+@media (prefers-color-scheme: dark) { :root { --pc-fill: var(--raised); } }
+.pcard { padding: 16px 18px 10px; border: 1px solid var(--border); border-radius: 16px; background: var(--pc-fill); }
+.pc-head { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 8px; }
+.pc-q { flex: 1; min-width: 0; margin: 0; color: var(--text); font-size: calc(15px * var(--font-scale)); font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+.pc-kind { flex: none; margin-top: 3px; color: var(--faint); font-size: 11.5px; }
+.pc-opts { display: grid; gap: 2px; margin: 0 -8px; }
+.pc-opt { display: flex; align-items: center; gap: 12px; width: 100%; padding: 7px 8px; border-radius: 10px; color: var(--text); font-size: calc(15px * var(--font-scale)); text-align: left; cursor: pointer; }
+.pc-opt:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.pc-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pc-num { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid color-mix(in srgb, var(--text) 9%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--muted); font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.pc-text { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; min-width: 0; }
+.pc-label { overflow-wrap: anywhere; }
+.pc-desc { color: var(--faint); font-size: 13.5px; }
+.pc-opt.free .pc-label { color: var(--faint); }
+.pc-opt.open { cursor: default; }
+.pc-free-input { flex: 1; min-width: 0; padding: 5px 10px; border: 1px solid var(--accent); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+.notice.neutral { background: var(--surface); color: var(--muted); }
+
+/* An error an agent is looking into, and fixes ready to apply. */
+.toast-note { margin-top: 4px; font-size: 12px; opacity: .85; }
+.foot-right { position: relative; }
+.fix-badge { position: absolute; top: -1px; right: -1px; width: 10px; height: 10px; border: 2px solid var(--side); border-radius: 50%; background: var(--p-needs); }
+.fix-badge:hover { transform: scale(1.15); }
+.popover.fixes-pop { width: 420px; max-height: calc(70vh / var(--z, 1)); padding: 10px 12px; gap: 8px; }
+.fix-row { display: grid; gap: 4px; padding: 8px 4px; border-top: 1px solid var(--border); }
+.fix-row:first-of-type { border-top: 0; }
+.fix-title { flex: 1; min-width: 0; font-weight: 600; }
+.fix-summary, .fix-note { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.fix-actions { display: flex; gap: 6px; margin-top: 4px; }
+.fix-list { overflow-y: auto; min-height: 0; }
+.fix-top { display: flex; align-items: baseline; gap: 8px; }
+.fix-status { flex: none; color: var(--faint); font-size: 11.5px; }
+.fix-status.s-manual { color: var(--p-needs); }
+.fix-summary.prose { font-size: 13px; line-height: 1.5; color: var(--muted); }
+.fix-files { margin: 0; color: var(--faint); font: 11.5px/1.5 var(--mono); overflow-wrap: anywhere; }
+.fix-diff { max-height: 260px; margin: 4px 0 0; }
+.fix-diff .hunk { color: var(--accent); }
+
+/* The context breakdown in the usage pop-over (contextview.js) */
+.ctx { display: grid; gap: 6px; --ctx-msgs: var(--accent); --ctx-skills: #e07a3f; --ctx-mcp: #3fae96; --ctx-other: color-mix(in srgb, var(--muted) 75%, transparent); --ctx-buffer: color-mix(in srgb, var(--faint) 55%, transparent); --ctx-free: var(--border-strong); }
+.ctx-title { color: var(--text); font-weight: 500; }
+.ctx-bar { display: flex; gap: 1px; height: 6px; border-radius: 3px; background: var(--border-strong); overflow: hidden; margin: 2px 0 4px; }
+.ctx-seg { display: block; height: 100%; min-width: 2px; }
+.ctx-row, .ctx-entry { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.ctx-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.ctx-pct { min-width: 44px; text-align: right; color: var(--text); }
+.ctx-swatch { flex: none; width: 10px; height: 10px; border-radius: 3px; }
+.ctx .tone-msgs { background: var(--ctx-msgs); }
+.ctx .tone-skills { background: var(--ctx-skills); }
+.ctx .tone-mcp { background: var(--ctx-mcp); }
+.ctx .tone-other { background: var(--ctx-other); }
+.ctx .tone-buffer { background: var(--ctx-buffer); }
+.ctx .tone-free, .ctx .tone-deferred { background: var(--ctx-free); }
+.ctx-more summary { display: flex; align-items: center; gap: 6px; list-style: none; cursor: pointer; padding: 2px 0; }
+.ctx-more summary::-webkit-details-marker { display: none; }
+.ctx-more summary .chev { transform: rotate(-90deg); transition: transform .15s; }
+.ctx-more[open] summary .chev { transform: none; }
+.ctx-list { display: grid; gap: 4px; max-height: 220px; overflow-y: auto; padding: 4px 8px 4px 18px; font-size: 12.5px; }
+.ctx-source { flex: none; max-width: 40%; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Jump to the end of the chat (jumpend.js): a round arrow just above the
+   message box while scrolled up. It fades and rises in, and out again. */
+.jump-anchor { position: relative; height: 0; z-index: 6; }
+.jump-end { position: absolute; left: 0; right: 0; bottom: 14px; margin: 0 auto; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--border-strong); background: var(--raised); color: var(--muted); box-shadow: 0 4px 14px rgb(15 17 21 / 12%), 0 1px 2px rgb(15 17 21 / 8%); opacity: 0; visibility: hidden; transform: translateY(6px) scale(.94); transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out), visibility 0s linear var(--dur), color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
+.jump-end.on { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+.jump-end:hover { color: var(--text); background: var(--hover); }
+.jump-end .icon { width: 17px; height: 17px; }
+@media (prefers-color-scheme: dark) { .jump-end { box-shadow: 0 4px 14px rgb(0 0 0 / 40%), 0 1px 2px rgb(0 0 0 / 30%); } }
+
+/* Deep research toggle in the message box (research.js): plain while off,
+   the accent while on, so it is plain to see which way a message goes. */
+.research-chip { flex: none; }
+.research-chip.on { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); }
+.research-chip.on:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); }
+/* In a narrow box (a split, a phone, a thread) the toggle keeps its glyph only. */
+.composer-bar:has(> .research-chip) { container-type: inline-size; }
+@container (max-width: 520px) { .research-chip > span { display: none; } }
+
+/* Continue in Rex, once started (continuebanner.js): where the copy went, and
+   what to do if Claude asks something first. It fades in over the button. */
+.banner.continued { align-items: flex-start; line-height: 1.45; animation: fade-in var(--dur) var(--ease-out); }
+.banner.continued strong { color: var(--text); font-weight: 600; }
+.banner .btn.done { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--done); border-color: color-mix(in srgb, var(--done) 40%, var(--border)); cursor: default; }

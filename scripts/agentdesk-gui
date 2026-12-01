@@ -1,0 +1,6 @@
+#!/bin/sh
+# agentdesk-gui: open the Agent Desk GUI in this Rex pane (drawn by
+# terminal-browser). The engine starts if needed; the link is one-time.
+set -eu
+url=$(agentdesk-server url)
+exec terminal-browser open --no-merge "$url"

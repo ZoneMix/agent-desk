@@ -1,0 +1,44 @@
+#!/bin/sh
+# Claude Code status line for Agent Desk. Claude Code pipes session JSON in
+# (model, context window, cost, plan rate limits); this saves the parts Agent
+# Desk shows to ~/.local/state/agentdesk/status/<session>.json and prints one
+# dim line: model, context fill, plan usage. It must never fail loudly: a
+# broken status line only means Agent Desk shows less.
+set -u
+unset TZ # Claude Code may run hooks with TZ=UTC; reset times read in the Mac's own zone
+STATE_DIR="$HOME/.local/state/agentdesk/status"
+
+input=$(cat) || exit 0
+sid=$(printf '%s' "$input" | jq -r '.session_id // empty' 2>/dev/null) || exit 0
+case "$sid" in
+  "" | *[!0-9a-fA-F-]*) exit 0 ;; # only a UUID may name a file
+esac
+
+mkdir -p "$STATE_DIR" || exit 0
+chmod 700 "$STATE_DIR" 2>/dev/null
+tmp="$STATE_DIR/.$sid.$$"
+# The visible line, e.g. "Opus 5.5 | context 22% of 1M | week 34%, resets Fri 10:00 AM".
+printf '%s' "$input" | jq -r '
+  def size: if . >= 1000000 then "\(. / 1000000 | floor)M" else "\(. / 1000 | floor)k" end;
+  def when: strflocaltime("%a %I:%M %p") | sub(" 0"; " ");
+  def limit($name): "\($name) \(.used_percentage | floor)%"
+    + (if .resets_at then ", resets \(.resets_at | when)" else "" end);
+  [ (.model.display_name // empty),
+    (.context_window | select(.used_percentage != null)
+      | "context \(.used_percentage | floor)% of \(.context_window_size | size)"),
+    (.rate_limits.five_hour // empty | limit("5h")),
+    (.rate_limits.seven_day // empty | limit("week")) ]
+  | join(" | ")
+  | "\u001b[2m\(.)\u001b[0m"' 2>/dev/null
+
+if printf '%s' "$input" | jq -c '{
+    session_id, transcript_path, model, context_window, effort, rate_limits,
+    exceeds_200k_tokens,
+    cost: {total_cost_usd: .cost.total_cost_usd},
+    ts: (now | todate)
+  }' >"$tmp" 2>/dev/null; then
+  chmod 600 "$tmp" && mv "$tmp" "$STATE_DIR/$sid.json"
+else
+  rm -f "$tmp"
+fi
+exit 0

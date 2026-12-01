@@ -1,0 +1,228 @@
+#!/bin/sh
+# agentdesk-hook: report an agent's turn (Claude Code, Grok, Codex or
+# OpenCode) to Rex (Program Status, OSC 7501) and to the agentdesk registry
+# that `agentdesk` reads.
+#
+# Usage: agentdesk-hook STATE   (the hook event's JSON arrives on stdin)
+#   STATE is one of: session working done blocked idle cancelled end
+#
+# Registered in ~/.claude/settings.json, which Grok also reads, and in
+# ~/.grok/hooks/agentdesk.json for Grok-only events. It runs in every
+# session, inside Rex or not, and always exits 0. It acts only for an agent
+# that runs directly in a Rex pane with a tty: headless children, subagents
+# and agents inside tmux are skipped.
+#
+# For Claude it also asks Agent Desk about the chat's requests (adesk todo
+# hook) and prints the one JSON object Claude Code reads back: the open
+# requests as context at a session start (after a compaction too) and with
+# each prompt, and on stop, once, a block naming the requests the agent has
+# not finished or explained. It prints nothing else, ever. AGENTDESK_TODOS=off
+# turns that part off; ADESK_BIN picks the adesk to use.
+
+STATE_DIR="${AGENTDESK_STATE_DIR:-$HOME/.local/state/agentdesk}"
+AGENTS_DIR="$STATE_DIR/agents"
+REPLIES_DIR="$STATE_DIR/replies"
+TTY_DIR="${AGENTDESK_TTY_DIR:-/dev}" # tests point this away from real terminals
+MAX_ANCESTORS=8
+MSG_MAX_CHARS=120
+AGY_TAIL_LINES=400
+
+umask 077
+
+b64() {
+  printf '%s' "$1" | base64 | tr -d '\n'
+}
+
+now_utc() {
+  date -u +%Y-%m-%dT%H:%M:%SZ
+}
+
+# The program a process runs, symlinks resolved: lsof's first txt entry.
+executable() {
+  lsof -a -p "$1" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1
+}
+
+# Which agent process PID is, from its command name NAME: claude, grok,
+# codex, opencode, gemini or agy (Antigravity CLI), or nothing. Gemini CLI runs as `node`, so
+# `node` counts only when its command line runs the gemini script. Grok is also installed as `agent`, a name
+# other tools use too, so `agent` counts only when its program is Grok's.
+agent_kind() {
+  case "$2" in
+    claude*) echo claude ;;
+    grok*) echo grok ;;
+    codex | codex-*) echo codex ;;
+    opencode | opencode-*) echo opencode ;;
+    gemini | gemini-*) echo gemini ;;
+    agy | agy-*) echo agy ;;
+    node)
+      case "$(ps -o command= -p "$1" 2>/dev/null)" in
+        */bin/gemini | */bin/gemini\ * | */gemini-cli/*) echo gemini ;;
+      esac
+      ;;
+    agent)
+      case "$(basename "$(executable "$1")")" in
+        grok*) echo grok ;;
+      esac
+      ;;
+  esac
+}
+
+# Walk up from the hook's parent to the nearest agent process.
+# Prints "PID TTY KIND", or nothing when no agent is found.
+find_agent() {
+  pid=$PPID
+  depth=0
+  while [ "$depth" -lt "$MAX_ANCESTORS" ] && [ "$pid" -gt 1 ]; do
+    line=$(ps -o ppid=,tty=,comm= -p "$pid" 2>/dev/null) || return 0
+    set -- $line
+    [ $# -ge 3 ] || return 0
+    ppid=$1 tty=$2
+    shift 2
+    kind=$(agent_kind "$pid" "$(basename "$*")")
+    if [ -n "$kind" ]; then
+      echo "$pid $tty $kind"
+      return 0
+    fi
+    pid=$ppid
+    depth=$((depth + 1))
+  done
+}
+
+# Write one Program Status report to the agent's terminal.
+report() {
+  tty=$1 state=$2 app=$3 project=$4 extra=$5
+  printf '\033]7501;state=%s:app=%s:title=%s%s\033\\' \
+    "$state" "$app" "$(b64 "$project")" "$extra" >"$TTY_DIR/$tty" 2>/dev/null
+}
+
+first_line() {
+  printf '%s' "$1" | tr '\r\t' '  ' | sed -n '/[^[:space:]]/{p;q;}' | cut -c "1-$MSG_MAX_CHARS"
+}
+
+# Ask Agent Desk about this chat's requests for hook event $1 (session,
+# prompt or stop). Prints one compact JSON object, or nothing: for Grok,
+# with tracking off, or when the engine does not answer in time.
+todo_hook() {
+  [ "$agent" = claude ] || return 0
+  [ "${AGENTDESK_TODOS:-on}" != off ] || return 0
+  adesk=${ADESK_BIN:-$(command -v adesk 2>/dev/null)}
+  [ -n "$adesk" ] || adesk="$HOME/.local/bin/adesk"
+  [ -x "$adesk" ] || return 0
+  out=$(printf '%s' "$payload" | "$adesk" todo hook "$1" 2>/dev/null) || return 0
+  printf '%s' "$out" | jq -ce 'select(type == "object")' 2>/dev/null
+}
+
+# agy's Stop payload has no reply text: take the newest model reply with
+# text from its transcript (one JSON step per line).
+agy_reply() {
+  [ -r "$transcript" ] || return 0
+  tail -n "$AGY_TAIL_LINES" "$transcript" 2>/dev/null |
+    jq -rs '[.[] | select(.type == "PLANNER_RESPONSE" and ((.content // "") | type == "string" and test("\\S")))] | last | .content // empty' 2>/dev/null
+}
+
+# A finished turn: keep its reply for agentdesk and show its first line in Rex.
+finish_turn() {
+  state=done reply_at=$(now_utc)
+  message=$(field '.last_assistant_message // .lastAssistantMessage // .prompt_response')
+  [ -n "$message" ] || [ "$agent" != agy ] || message=$(agy_reply)
+  printf '%s\n' "$message" >"$reply.tmp.$$" 2>/dev/null && mv -f "$reply.tmp.$$" "$reply"
+  summary=$(first_line "$message")
+  [ -z "$summary" ] || extra=":msg=$(b64 "$summary")"
+}
+
+# Atomically replace the agent's registry entry.
+write_entry() {
+  entry=$1 tmp="$1.tmp.$$"
+  shift
+  jq -n "$@" '{
+    block_id: $block, agent: $agent, pid: ($pid | tonumber), tty: $tty,
+    cwd: $cwd, project: $project, session_id: $sid, state: $state,
+    transcript_path: (if $transcript == "" then null else $transcript end),
+    kind: (if $kind == "" then null else $kind end),
+    updated_at: $now, reply_at: (if $reply_at == "" then null else $reply_at end)
+  }' >"$tmp" 2>/dev/null && mv -f "$tmp" "$entry"
+  rm -f "$tmp"
+}
+
+main() {
+  action=${1:-}
+  [ -n "${REX_BLOCK:-}" ] || return 0
+  [ -z "${TMUX:-}" ] || return 0
+  command -v jq >/dev/null 2>&1 || return 0
+  uuid=${REX_BLOCK#block:}
+  case "$uuid" in *[!0-9a-f-]* | "") return 0 ;; esac
+
+  agent_line=$(find_agent)
+  [ -n "$agent_line" ] || return 0
+  set -- $agent_line
+  pid=$1 tty=$2 agent=$3
+  case "$tty" in ttys[0-9]*) ;; *) return 0 ;; esac
+
+  payload=$(cat 2>/dev/null)
+  if printf '%s' "$payload" | jq -e '(.subagent_type // .subagentType // "") != ""' >/dev/null 2>&1; then
+    return 0
+  fi
+  field() { printf '%s' "$payload" | jq -r "$1 // empty" 2>/dev/null; }
+  cwd=$(field '.cwd')
+  [ -n "$cwd" ] || cwd=$PWD
+  project=$(basename "$cwd")
+  sid=$(field '.session_id // .sessionId // .conversationId')
+  transcript=$(field '.transcript_path // .transcriptPath')
+  [ -n "$transcript" ] || transcript=$(jq -r '.transcript_path // empty' "$AGENTS_DIR/$uuid.json" 2>/dev/null)
+  case "$agent" in
+    claude) app=claude-code ;;
+    *) app=$agent ;;
+  esac
+
+  mkdir -p "$AGENTS_DIR" "$REPLIES_DIR" 2>/dev/null || return 0
+  entry="$AGENTS_DIR/$uuid.json"
+  reply="$REPLIES_DIR/$uuid.md"
+  previous_state=$(jq -r '.state // empty' "$entry" 2>/dev/null)
+  reply_at=$(jq -r '.reply_at // empty' "$entry" 2>/dev/null)
+  kind="" extra="" todo=""
+  case "$action" in
+    session) todo=$(todo_hook session) ;;
+    working) todo=$(todo_hook prompt) ;;
+    done) todo=$(todo_hook stop) ;;
+  esac
+
+  case "$action" in
+    session | cancelled) state=idle ;;
+    working) state=working ;;
+    blocked)
+      state=blocked kind=permission
+      extra=":kind=permission:msg=$(b64 'Waiting for permission')"
+      ;;
+    idle)
+      # Claude fires no Stop on an interrupt; idle_prompt repairs that.
+      [ "$previous_state" = working ] || return 0
+      state=idle
+      ;;
+    done)
+      if printf '%s' "$todo" | jq -e '.decision == "block"' >/dev/null 2>&1; then
+        state=working # sent back to its open requests: the turn goes on
+      else
+        finish_turn
+      fi
+      ;;
+    end)
+      printf '\033]7501;state=clear\033\\' >"$TTY_DIR/$tty" 2>/dev/null
+      rm -f "$entry" "$reply"
+      return 0
+      ;;
+    *) return 0 ;;
+  esac
+
+  report "$tty" "$state" "$app" "$project" "$extra"
+  write_entry "$entry" --arg block "$REX_BLOCK" --arg agent "$agent" \
+    --arg pid "$pid" --arg tty "$tty" --arg cwd "$cwd" --arg project "$project" \
+    --arg sid "$sid" --arg state "$state" --arg kind "$kind" --arg transcript "$transcript" \
+    --arg now "$(now_utc)" --arg reply_at "$reply_at"
+  [ -z "$todo" ] || printf '%s\n' "$todo" >&3
+  # Antigravity parses every hook's stdout as JSON; answer it with an empty object.
+  [ "$agent" != agy ] || [ -n "$todo" ] || printf '{}\n' >&3
+}
+
+# Only what main writes to fd 3 (the hook's one JSON answer) reaches Claude.
+main "$@" 3>&1 >/dev/null 2>&1
+exit 0

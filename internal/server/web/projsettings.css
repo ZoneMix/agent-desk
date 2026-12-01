@@ -1,0 +1,102 @@
+/* Project settings (projsettings.js, projmemory.js): a wide dialog with a
+   section nav on the left, the section on the right, and Save at the foot. */
+.dialog.ps-dialog { width: min(880px, calc(100vw / var(--z, 1) - 32px)); height: min(700px, calc(100vh / var(--z, 1) - 48px)); max-width: none; max-height: none; overflow: hidden; }
+.ps { display: grid; grid-template-columns: 210px minmax(0, 1fr); height: 100%; }
+
+/* The nav */
+.ps-nav { display: flex; flex-direction: column; gap: 2px; min-height: 0; padding: 20px 10px; background: var(--side); border-right: 1px solid var(--border); }
+.ps-nav-head { display: grid; gap: 2px; padding: 0 10px 14px; min-width: 0; }
+.ps-nav-kicker { color: var(--faint); font-size: 11.5px; font-weight: 600; }
+.ps-nav-name { color: var(--text); font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-nav-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 10px; border-radius: 8px; color: var(--muted); font-size: 13.5px; text-align: left; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.ps-nav-item:hover { background: var(--hover); color: var(--text); }
+.ps-nav-item.on { background: var(--selected); color: var(--text); font-weight: 500; }
+.ps-nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* The section */
+.ps-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.ps-head { display: flex; align-items: center; gap: 8px; padding: 16px 14px 6px 30px; }
+.ps-head h2 { flex: 1; margin: 0; font-size: 17px; }
+.ps-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 30px 26px; }
+.ps-pane { display: grid; gap: 28px; align-content: start; }
+.ps-foot { display: flex; align-items: center; gap: 12px; padding: 12px 18px 12px 30px; border-top: 1px solid var(--border); }
+.ps-apply { flex: 1; min-width: 0; color: var(--faint); font-size: 12px; line-height: 1.4; }
+.ps-status { color: var(--done); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.ps-status:empty { display: none; }
+.ps-status:not(:empty) { animation: fade-in var(--dur) var(--ease-out); }
+.ps .btn:disabled { opacity: .45; cursor: default; }
+
+.ps-section { display: grid; gap: 8px; min-width: 0; }
+.ps-section h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.ps-section-head { display: flex; align-items: center; gap: 8px; }
+.ps-tag { padding: 1px 7px; border-radius: 6px; background: var(--hover); color: var(--muted); font-size: 11px; font-weight: 500; }
+.ps-desc { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.ps-input, .ps-area textarea, .ps-select, .ps-mem-text { width: 100%; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--bg); color: var(--text); font: inherit; outline: none; transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
+.ps-input { padding: 8px 10px; }
+.ps-input:focus, .ps-area textarea:focus, .ps-select:focus, .ps-mem-text:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.ps-area { display: grid; gap: 4px; }
+.ps-area textarea { min-height: 120px; padding: 9px 11px; resize: vertical; line-height: 1.5; }
+.ps-count { justify-self: end; color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.ps-count.over { color: var(--danger); font-weight: 600; }
+
+/* Models: one card, a row per agent */
+.ps-models { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.ps-model { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 16px; padding: 13px 14px; }
+.ps-model + .ps-model { border-top: 1px solid var(--border); }
+.ps-model-text { display: grid; gap: 3px; min-width: 0; }
+.ps-model-head { display: flex; align-items: baseline; gap: 10px; }
+.ps-model-label { font-weight: 600; font-size: 13.5px; }
+.ps-reset { font-size: 12px; }
+.ps-pick { display: flex; gap: 6px; }
+.ps-select { width: auto; min-width: 128px; padding: 6px 8px; font-size: 13px; }
+
+/* Auto memory: the index, then the files, in one card */
+.ps-mem { display: grid; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.ps-mem-label { padding: 10px 14px 4px; color: var(--faint); font-size: 11.5px; font-weight: 600; }
+.ps-mem-label:not(:first-child) { margin-top: 4px; border-top: 1px solid var(--border); padding-top: 12px; }
+.ps-mem-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 14px; row-gap: 1px; width: 100%; padding: 8px 14px; text-align: left; transition: background-color var(--dur-fast) var(--ease-out); }
+.ps-mem-row:hover, .ps-mem-row[aria-expanded="true"] { background: var(--hover); }
+.ps-mem-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ps-mem-row.fresh { animation: rise-in var(--dur) var(--ease-spring); }
+.ps-mem-name { font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-mem-desc { grid-column: 1; color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-mem-date { grid-column: 2; grid-row: 1 / span 2; align-self: center; color: var(--faint); font-size: 12px; white-space: nowrap; }
+.ps-mem-empty, .ps-mem-skipped { margin: 0; padding: 14px; color: var(--faint); font-size: 12.5px; }
+.ps-mem-skipped { padding-top: 6px; border-top: 1px solid var(--border); }
+.ps-mem-edit { display: grid; gap: 8px; padding: 4px 14px 12px; background: var(--hover); animation: fade-in var(--dur) var(--ease-out); }
+.ps-mem-text { min-height: 180px; padding: 9px 11px; resize: vertical; font: 12.5px/1.5 var(--mono); }
+.ps-mem-actions { display: flex; align-items: center; gap: 8px; }
+.ps-delete { display: inline-flex; align-items: center; gap: 6px; color: var(--danger); }
+.ps-delete:hover { border-color: var(--danger); }
+.ps-off { margin: 0; padding: 8px 12px; border-radius: 9px; background: var(--working-soft); color: var(--working); font-size: 12.5px; }
+.ps-path { margin: 0; color: var(--faint); font: 11.5px/1.4 var(--mono); overflow-wrap: anywhere; }
+
+/* Add a note: like the composer, smaller */
+.ps-note { display: flex; align-items: center; gap: 8px; padding: 5px 5px 5px 14px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--raised); transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
+.ps-note:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.ps-note-input { flex: 1; min-width: 0; border: 0; outline: none; background: none; font-size: 13.5px; }
+.ps-note .send { width: 28px; height: 28px; flex: none; }
+.ps-note .send:disabled { opacity: .3; cursor: default; }
+
+/* Phone: the nav becomes a row of tabs above the section. */
+.phone .dialog.ps-dialog { width: calc(100vw / var(--z, 1) - 16px); height: calc(100vh / var(--z, 1) - 24px); }
+.phone .ps { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+.phone .ps-nav { flex-direction: row; align-items: center; padding: 10px; border-right: 0; border-bottom: 1px solid var(--border); }
+.phone .ps-nav-head { display: none; }
+.phone .ps-nav-item { width: auto; }
+.phone .ps-head, .phone .ps-body, .phone .ps-foot { padding-left: 16px; padding-right: 12px; }
+.phone .ps-model { grid-template-columns: minmax(0, 1fr); }
+.phone .ps-apply { display: none; }
+.phone .ps-foot { justify-content: flex-end; }
+
+/* The project icon picker (projicons.js): the built-in icons as a grid, then
+   a short box for letters or an emoji. The chosen one carries the accent. */
+.ps-icons { display: grid; gap: 10px; }
+.ps-icon-grid { display: flex; flex-wrap: wrap; gap: 5px; }
+.ps-icon .icon { width: 17px; height: 17px; }
+.ps-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--muted); transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
+.ps-icon:hover { background: var(--hover); color: var(--text); }
+.ps-icon.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent); }
+.ps-icon-own { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
+.ps-icon-own .ps-icon-text { width: 150px; }
+.ps-icon-text.bad, .ps-icon-text.bad:focus { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent); }

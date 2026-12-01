@@ -1,0 +1,10 @@
+# Build output
+bin/
+
+# macOS
+.DS_Store
+
+# Local scratch and logs
+*.log
+*.tmp
+scratch/
