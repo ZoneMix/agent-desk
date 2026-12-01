@@ -10,7 +10,10 @@ import (
 	"agentdesk/internal/screen"
 )
 
-const maxTyped = 8 << 10
+const (
+	maxTyped     = 8 << 10
+	maxLiveLines = 250
+)
 
 // liveTerm is a styled snapshot of an agent's terminal for the live view.
 // Pass since=<hash> from the last reply to get {same: true} when nothing changed.
@@ -38,8 +41,19 @@ func (s *Server) liveTerm(r *http.Request, _ request) (any, error) {
 		cols, rows = 0, 0 // the view sizes itself from the lines instead
 	}
 	p := paletteFor(a)
+	lines := screen.HTMLRuns(capture, p)
+	keep := maxLiveLines
+	if rows > keep {
+		keep = rows
+	}
+	if len(lines) > keep {
+		lines = lines[len(lines)-keep:]
+	}
+	if rows > 0 && len(lines) > rows {
+		cur.Row += len(lines) - rows
+	}
 	// Rex reports no default colours; the theme's palette 0 and 7 stand in for its background and text.
-	return map[string]any{"hash": hash, "cols": cols, "rows": rows, "bg": p.Color(0), "fg": p.Color(7), "cursor": cur, "lines": screen.HTMLRuns(capture, p)}, nil
+	return map[string]any{"hash": hash, "cols": cols, "rows": rows, "bg": p.Color(0), "fg": p.Color(7), "cursor": cur, "lines": lines}, nil
 }
 
 // termType types into an agent's terminal. Only from the app (cookie), never

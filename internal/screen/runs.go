@@ -87,12 +87,15 @@ func HTMLRuns(capture string, p Palette) [][]Run {
 		switch {
 		case strings.HasPrefix(tag, `<div style="`):
 			css := strings.TrimSuffix(strings.TrimPrefix(tag, `<div style="`), `">`)
-			stack = append(stack, styleOf(css, stack[len(stack)-1], p))
-		case tag == "</div>":
-			if len(stack) == 1 {
-				return lines // the outer container closed
+			if strings.Contains(css, "display: inline") {
+				stack = append(stack, styleOf(css, stack[len(stack)-1], p))
+			} else {
+				stack = stack[:1] // a new scrollback container block
 			}
-			stack = stack[:len(stack)-1]
+		case tag == "</div>":
+			if len(stack) > 1 {
+				stack = stack[:len(stack)-1]
+			}
 		}
 		// <a href> and </a> carry no style: their text is kept as plain text.
 	}

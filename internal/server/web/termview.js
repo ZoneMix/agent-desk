@@ -110,11 +110,13 @@ function createSurface(label, cls = '') {
   }
 
   function draw(out) {
+    const atBottom = grid.childElementCount === 0 || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 24;
     measure();
     if (out.bg) root.style.setProperty('--tv-bg', out.bg);
     if (out.fg) root.style.setProperty('--tv-fg', out.fg);
     const cur = out.cursor?.visible ? out.cursor : null;
     grid.replaceChildren(...(out.lines ?? []).map((runs, i) => row(runs, out.cols, cur && cur.row === i ? cur.col : null)));
+    if (atBottom) scroll.scrollTop = scroll.scrollHeight;
   }
 
   function notice(text, extra = null) {

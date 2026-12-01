@@ -21,3 +21,18 @@ func TestHTMLRuns(t *testing.T) {
 		t.Errorf("a colour that isn't rgb() must be dropped, got %q", second[1].FG)
 	}
 }
+
+func TestHTMLRunsMultiContainer(t *testing.T) {
+	capture := `<div style="font-family: monospace; white-space: pre;">old line` + "\n" +
+		`<div style="display: inline;font-weight: bold;">break</div></div>` +
+		`<div style="font-family: monospace; white-space: pre;">` + "\n" +
+		`<div style="display: inline;color: rgb(100, 100, 100);">live footer</div></div>`
+	lines := HTMLRuns(capture, nil)
+	if len(lines) != 3 {
+		t.Fatalf("got %d lines, want 3: %+v", len(lines), lines)
+	}
+	last := lines[len(lines)-1]
+	if len(last) != 1 || last[0].Text != "live footer" || last[0].FG != "rgb(100, 100, 100)" || last[0].Bold {
+		t.Errorf("last line wrong: %+v", last)
+	}
+}
