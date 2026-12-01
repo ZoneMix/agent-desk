@@ -39,6 +39,7 @@ type todoRequest struct {
 	Prompt            string `json:"prompt"`
 	TerminationReason string `json:"terminationReason"`
 	InvocationNum     int    `json:"invocationNum"`
+	FullyIdle         *bool  `json:"fullyIdle"`
 }
 
 const (

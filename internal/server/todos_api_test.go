@@ -267,8 +267,13 @@ func TestHookMultiAgentAgyAndGrok(t *testing.T) {
 	if status != http.StatusOK || len(out) != 0 {
 		t.Fatalf("agy USER_CANCELED stop should not block: %d %v", status, out)
 	}
-	// Stop with NO_TOOL_CALL blocks with decision="continue".
-	status, out = agyCall(map[string]any{"event": "stop", "terminationReason": "NO_TOOL_CALL"})
+	// Stop while background tasks are still running (fullyIdle: false) must not interrupt the wait.
+	status, out = agyCall(map[string]any{"event": "stop", "terminationReason": "NO_TOOL_CALL", "fullyIdle": false})
+	if status != http.StatusOK || len(out) != 0 {
+		t.Fatalf("agy fullyIdle=false stop should not block: %d %v", status, out)
+	}
+	// Stop with NO_TOOL_CALL and fullyIdle=true blocks with decision="continue".
+	status, out = agyCall(map[string]any{"event": "stop", "terminationReason": "NO_TOOL_CALL", "fullyIdle": true})
 	if status != http.StatusOK || out["decision"] != "continue" || !strings.Contains(out["reason"].(string), "#1 [in progress]") {
 		t.Fatalf("agy NO_TOOL_CALL stop: %d %v", status, out)
 	}

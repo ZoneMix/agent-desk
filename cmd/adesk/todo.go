@@ -218,6 +218,8 @@ type hookPayload struct {
 	TerminationSnake   string `json:"termination_reason"`
 	InvocationNum      int    `json:"invocationNum"`
 	InvocationSnake    int    `json:"invocation_num"`
+	FullyIdle          *bool  `json:"fullyIdle"`
+	FullyIdleSnake     *bool  `json:"fully_idle"`
 }
 
 func firstNonEmpty(xs ...string) string {
@@ -250,6 +252,10 @@ func todoHook(args []string, stdin io.Reader, stdout io.Writer) error {
 	if invNum == 0 {
 		invNum = in.InvocationSnake
 	}
+	fullyIdle := in.FullyIdle
+	if fullyIdle == nil {
+		fullyIdle = in.FullyIdleSnake
+	}
 	body := map[string]any{
 		"event":             words[0],
 		"agent":             *agent,
@@ -262,6 +268,9 @@ func todoHook(args []string, stdin io.Reader, stdout io.Writer) error {
 		"stopActive":        in.StopHookActive || in.ContinuationActive || in.ContinuationSnake,
 		"terminationReason": firstNonEmpty(in.TerminationReason, in.TerminationSnake),
 		"invocationNum":     invNum,
+	}
+	if fullyIdle != nil {
+		body["fullyIdle"] = *fullyIdle
 	}
 	var r struct {
 		Output json.RawMessage `json:"output"`

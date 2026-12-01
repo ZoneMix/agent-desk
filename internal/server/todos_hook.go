@@ -154,8 +154,13 @@ func (s *Server) hookPrompt(chat, agent string, q todoRequest) (any, error) {
 }
 
 func (s *Server) hookStop(chat, agent string, q todoRequest) (any, error) {
-	if agent == transcript.AgyAgent && q.TerminationReason != "" && q.TerminationReason != "NO_TOOL_CALL" {
-		return hookEmpty(agent), nil
+	if agent == transcript.AgyAgent {
+		if q.FullyIdle != nil && !*q.FullyIdle {
+			return hookEmpty(agent), nil
+		}
+		if q.TerminationReason != "" && q.TerminationReason != "NO_TOOL_CALL" {
+			return hookEmpty(agent), nil
+		}
 	}
 	d, err := s.engine.requests.tracker.Stop(chat, q.StopActive, time.Now())
 	if err != nil {
