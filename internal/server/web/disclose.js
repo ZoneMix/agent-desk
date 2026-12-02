@@ -4,10 +4,10 @@
 
 // Short slides are quick and long ones take a little longer, so the speed
 // looks the same whatever the height.
-const SLIDE_MIN_MS = 160;
-const SLIDE_MAX_MS = 320;
-const SLIDE_MS_PER_PX = 0.45;
-const EASE = 'cubic-bezier(.2, 0, 0, 1)';
+const SLIDE_MIN_MS = 120;
+const SLIDE_MAX_MS = 220;
+const SLIDE_MS_PER_PX = 0.35;
+const EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
 let active = 0;
 
 // True while a disclosure is mid-slide.

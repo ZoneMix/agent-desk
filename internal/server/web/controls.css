@@ -172,7 +172,7 @@
 .ctx .tone-free, .ctx .tone-deferred { background: var(--ctx-free); }
 .ctx-more summary { display: flex; align-items: center; gap: 6px; list-style: none; cursor: pointer; padding: 2px 0; }
 .ctx-more summary::-webkit-details-marker { display: none; }
-.ctx-more summary .chev { transform: rotate(-90deg); transition: transform .15s; }
+.ctx-more summary .chev { transform: rotate(-90deg); transition: transform var(--dur-fast) var(--ease-out); }
 .ctx-more[open] summary .chev { transform: none; }
 .ctx-list { display: grid; gap: 4px; max-height: 220px; overflow-y: auto; padding: 4px 8px 4px 18px; font-size: 12.5px; }
 .ctx-source { flex: none; max-width: 40%; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

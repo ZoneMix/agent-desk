@@ -277,8 +277,14 @@ function connect() {
     panes.forEach((p) => p.chatChanged(delta.key, delta));
     if (view === 'project') projectView.chatChanged(delta.key, delta);
   });
-  events.addEventListener('open', () => el('conn').classList.add('live'));
-  events.addEventListener('error', () => el('conn').classList.remove('live'));
+  const setConn = (live) => {
+    const c = el('conn');
+    c.classList.toggle('live', live);
+    c.title = live ? 'Connected' : 'Disconnected, reconnecting';
+    c.setAttribute('aria-label', live ? 'Connected' : 'Disconnected, reconnecting');
+  };
+  events.addEventListener('open', () => setConn(true));
+  events.addEventListener('error', () => setConn(false));
 }
 
 function syncNewDialog(resetTransport = false) {

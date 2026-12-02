@@ -135,7 +135,12 @@ export function toast(text, kind = 'info') {
   const el = h('div', { class: 'toast error', 'data-msg': text }, h('div', {}, text));
   if (Date.now() - (investigating.get(text) ?? 0) < TOAST_MS) el.append(lookingNote());
   document.getElementById('toasts').append(el);
-  setTimeout(() => el.remove(), TOAST_MS);
+  setTimeout(() => {
+    el.classList.add('leaving');
+    const anims = el.getAnimations?.() ?? [];
+    if (!anims.length) { el.remove(); return; }
+    Promise.all(anims.map((a) => a.finished)).then(() => el.remove(), () => el.remove());
+  }, TOAST_MS);
 }
 
 export function markInvestigating(text) {

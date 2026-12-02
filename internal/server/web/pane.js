@@ -250,7 +250,7 @@ export function createPane(host, opts = {}) {
       h('div', { class: 'head-side' },
         helperChip(c),
         taskChip(c, () => host.openPanel?.(api, 'tasks')),
-        c.transport === 'acp' ? h('span', { class: 'tag-pill tag-acp', title: 'Native ACP session' }, 'ACP') : null,
+        c.transport === 'acp' ? h('span', { class: 'tag-pill tag-acp', title: c.dormant ? 'Saved ACP session (resumes on send)' : 'Native ACP session' }, c.dormant ? 'ACP (saved)' : 'ACP') : null,
         c.kind === 'agent' ? statePill(c) : null,
         extra,
         h('button', { type: 'button', class: 'icon-btn', title: 'More', onclick: (e) => moreMenu(e.currentTarget) }, icon('more')),

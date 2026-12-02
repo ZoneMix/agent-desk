@@ -98,11 +98,13 @@ function queryFor(key, project) {
 export function createDiffView({ key = null, project = null } = {}) {
   const head = h('div', { class: 'dv-head-slot' });
   const formSlot = h('div', { class: 'dv-form-slot', hidden: true });
+  const noticeSlot = h('div', { class: 'dv-notice', hidden: true, role: 'status' });
   const scroll = h('div', { class: 'dv-scroll' });
-  const root = h('div', { class: 'dv', 'aria-label': 'Git diff' }, head, formSlot, scroll);
+  const root = h('div', { class: 'dv', 'aria-label': 'Git diff' }, head, formSlot, noticeSlot, scroll);
   const openState = new Map();
   let running = false;
   let timer = null;
+  let noticeTimer = null;
   let lastSig = '';
   let lastTarget = '';
   let lastData = null;
@@ -112,6 +114,26 @@ export function createDiffView({ key = null, project = null } = {}) {
 
   const stopTimer = () => { clearTimeout(timer); timer = null; };
   const canPoll = () => running && !document.hidden && document.hasFocus();
+
+  function showNotice(text, href = null) {
+    clearTimeout(noticeTimer);
+    const body = href && /^https?:\/\//.test(href)
+      ? [h('span', {}, `${text} `), h('a', { href, target: '_blank', rel: 'noopener noreferrer', class: 'dv-notice-link' }, href)]
+      : [h('span', {}, text)];
+    noticeSlot.replaceChildren(
+      ...body,
+      h('button', { type: 'button', class: 'dv-notice-close', 'aria-label': 'Dismiss notice', onclick: clearNotice }, icon('close', 'icon tiny')),
+    );
+    noticeSlot.hidden = false;
+    if (!href) noticeTimer = setTimeout(clearNotice, 8000);
+  }
+
+  function clearNotice() {
+    clearTimeout(noticeTimer);
+    noticeTimer = null;
+    noticeSlot.hidden = true;
+    noticeSlot.replaceChildren();
+  }
 
   function schedule() {
     stopTimer();
@@ -208,7 +230,7 @@ export function createDiffView({ key = null, project = null } = {}) {
           const text = msg.value.trim();
           if (!text) return;
           runAction('/api/worktree/commit', { key: chatKey, message: text }, (out) => {
-            toast(`Committed ${out.shortSha}: ${out.summary}`);
+            showNotice(`Committed ${out.shortSha}: ${out.summary}`);
           });
         },
       },
@@ -229,7 +251,7 @@ export function createDiffView({ key = null, project = null } = {}) {
         onsubmit: (e) => {
           e.preventDefault();
           runAction('/api/worktree/merge', { key: chatKey, target: base, remove: removeCheck.checked }, (out) => {
-            toast(out.removed ? `Merged into ${out.targetBranch} and removed worktree.` : `Merged into ${out.targetBranch}.`);
+            showNotice(out.removed ? `Merged into ${out.targetBranch} and removed worktree.` : `Merged into ${out.targetBranch}.`);
           });
         },
       },
@@ -253,7 +275,7 @@ export function createDiffView({ key = null, project = null } = {}) {
           const t = title.value.trim();
           if (!t) return;
           runAction('/api/worktree/pr', { key: chatKey, title: t, body: body.value.trim(), base }, (out) => {
-            toast(out.url ? `Opened PR: ${out.url}` : 'Opened pull request.');
+            showNotice(out.url ? 'Opened pull request:' : 'Opened pull request.', out.url || null);
           });
         },
       },
@@ -277,7 +299,7 @@ export function createDiffView({ key = null, project = null } = {}) {
         onsubmit: (e) => {
           e.preventDefault();
           runAction('/api/worktree/remove', { key: chatKey, force: dirty }, () => {
-            toast('Removed worktree.');
+            showNotice('Removed worktree.');
           });
         },
       },
@@ -328,6 +350,7 @@ export function createDiffView({ key = null, project = null } = {}) {
       lastSig = '';
       lastData = null;
       closeForm();
+      clearNotice();
       openState.clear();
     }
     const mySeq = ++seq;
@@ -375,6 +398,7 @@ export function createDiffView({ key = null, project = null } = {}) {
       lastTarget = '';
       lastData = null;
       closeForm();
+      clearNotice();
       openState.clear();
       head.replaceChildren();
       scroll.replaceChildren();

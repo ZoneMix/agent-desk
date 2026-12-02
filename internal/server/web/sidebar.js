@@ -110,7 +110,7 @@ function chatRow(c, ctx) {
     // Small labeled badges (helpers, ACP, Worktree) sit before the project or age tag.
     tag: h('span', { class: 'row-tags' },
       c.helpers > 0 ? h('span', { class: 'row-helpers', title: `${c.helpers} helper${c.helpers === 1 ? '' : 's'} running` }, icon('helpers', 'icon tiny'), String(c.helpers)) : null,
-      acp ? h('span', { class: 'tag-pill tag-acp', title: 'Native ACP session' }, 'ACP') : null,
+      acp ? h('span', { class: 'tag-pill tag-acp', title: c.dormant ? 'Saved ACP session (resumes on send)' : 'Native ACP session' }, 'ACP') : null,
       c.worktreeBranch ? h('span', { class: 'tag-pill tag-wt', title: `Git worktree: ${c.worktreeBranch}` }, 'Worktree') : null,
       h('span', { class: 'row-tag' }, c.project !== c.title ? c.project : ago(c.lastActivity))),
     menu: menuBtn,

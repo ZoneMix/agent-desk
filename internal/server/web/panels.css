@@ -161,10 +161,15 @@
 .dv-btn-danger-solid:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 88%, #000); border-color: color-mix(in srgb, var(--danger) 88%, #000); }
 .dv-form-slot { flex: none; padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--side); }
 .dv-form { display: grid; gap: 8px; }
-.dv-input { width: 100%; border: 1px solid var(--border-strong); border-radius: 6px; padding: 6px 8px; background: var(--bg); color: var(--text); font-size: 12.5px; outline: none; transition: border-color var(--dur-fast) var(--ease-out); }
-.dv-input:focus { border-color: var(--accent); }
+.dv-input { width: 100%; border: 1px solid var(--field-border); border-radius: 6px; padding: 6px 8px; background: var(--bg); color: var(--text); font-size: 12.5px; outline: none; transition: border-color var(--dur-fast) var(--ease-out); }
+.dv-input:hover:not(:focus) { border-color: var(--field-border-hover); }
+.dv-input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); }
 .dv-textarea { resize: vertical; min-height: 52px; font-family: inherit; }
 .dv-form-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .dv-check { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: 12px; cursor: pointer; }
 .dv-check input { margin: 0; accent-color: var(--accent); }
 .dv-form-row { display: flex; align-items: center; gap: 6px; }
+.dv-notice { flex: none; display: flex; align-items: center; gap: 6px; padding: 7px 12px; border-bottom: 1px solid color-mix(in srgb, var(--done) 35%, var(--border)); background: var(--done-soft); color: var(--done); font-size: 12px; font-weight: 500; animation: fade-in var(--dur-fast) var(--ease-out); }
+.dv-notice-link { color: var(--accent); text-decoration: underline; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dv-notice-close { margin-left: auto; flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; color: inherit; }
+.dv-notice-close:hover { background: color-mix(in srgb, var(--done) 16%, transparent); }
