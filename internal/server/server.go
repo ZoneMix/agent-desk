@@ -187,6 +187,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/api/events":
 		s.events(w, r)
+	case r.URL.Path == "/api/term/stream":
+		s.termStream(w, r)
 	case r.URL.Path == "/api/upload":
 		s.upload(w, r)
 	case strings.HasPrefix(r.URL.Path, "/api/uploads/"):

@@ -35,6 +35,27 @@ export class FakeNode {
     return node;
   }
 
+  remove() {
+    this.parentNode?.removeChild(this);
+  }
+
+  replaceWith(next) {
+    const parent = this.parentNode;
+    if (!parent) return;
+    const idx = parent.childNodes.indexOf(this);
+    if (idx < 0) return;
+    next.parentNode?.removeChild(next);
+    next.parentNode = parent;
+    this.parentNode = null;
+    parent.childNodes[idx] = next;
+  }
+
+  get children() { return this.childNodes.filter((c) => c instanceof FakeElement); }
+
+  get childElementCount() { return this.children.length; }
+
+  get lastElementChild() { return this.children.at(-1) ?? null; }
+
   #adopt(node) {
     node.parentNode?.removeChild(node);
     node.parentNode = this;
@@ -82,7 +103,7 @@ export class FakeElement extends FakeNode {
     this.namespaceURI = ns;
     this.attributes = new Map();
     this.listeners = new Map();
-    this.style = { setProperty() {} };
+    this.style = { setProperty() {}, removeProperty() {}, getPropertyValue: () => '' };
     this.dataset = {};
     this.open = false;
   }

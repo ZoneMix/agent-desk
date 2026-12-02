@@ -37,6 +37,7 @@ type Event struct {
 type Engine struct {
 	mu           sync.Mutex
 	acp          *acp.Manager
+	rex          *rexBridge
 	agents       []agents.Agent
 	agentErr     string
 	sessions     []desktop.Session
@@ -139,6 +140,7 @@ func NewEngine(hub *live.Hub) *Engine {
 		e.agentErr = reqErr
 	}
 	e.acp = acp.NewManager(e.onACPChange, buildACPMCPServers)
+	e.rex = newRexBridge()
 	return e
 }
 

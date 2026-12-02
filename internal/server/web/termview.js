@@ -1,21 +1,15 @@
 // Live Rex terminal views: either a chat's own shell (a Rex pane started in
 // its folder and sized to fill the panel), or the agent's own live Rex pane
-// (drawn read-and-type without resizing or closing it). Both render Rex's
-// screen in the user's theme colours and take keys whenever focused.
+// (streamed in real time and dynamically sized to Agent Desk while active,
+// releasing ownership back to Rex.app whenever you switch away).
 import { get, post } from './api.js';
 import { h, icon, toast } from './dom.js';
+import { connectTermStream, createSurface, watchDisplayChange, wireInput } from './termsurface.js';
 
-// Each poll costs the engine two Rex calls, so poll fast only while you type.
-const FAST_MS = 150; // for BURST_MS after a keystroke or paste
-const BURST_MS = 2000;
-const RETRY_MS = 2000; // after no answer from the engine, try again this soon
-const VISIBLE_MS = 1000; // otherwise, with the window focused
-const BACKGROUND_MS = 3000; // with the window in the background
-const SEND_MS = 30; // keystrokes batch at most this long
-const RESIZE_MS = 200; // panel and window resizes settle this long
-const DOUBLE_ESC_MS = 400; // esc twice within this lets go of the keyboard
-const MIN_COLS = 20;
-const MIN_ROWS = 5;
+export { bytesFor, fitSize, rowKey } from './termsurface.js';
+
+const RESIZE_MS = 100; // panel slide and divider drag settle time
+const BLUR_DISOWN_MS = 120; // brief settle before releasing Rex width ownership on window blur
 
 // Each chat's shells, by chat key and shell id (none for the first), for
 // this page's life.
@@ -25,168 +19,26 @@ const slot = (k, id) => (id ? `${k}#${id}` : k);
 // engine still knows the terminals the page showed).
 const looked = new Set();
 
-// The terminal's text follows the app's zoom; it once had a size of its own,
-// saved under this key, which is no longer read.
+// The terminal's text follows the app's zoom; clean up legacy storage key.
 const OLD_FONT_KEY = 'agentdesk.termfont';
 try {
   localStorage.removeItem(OLD_FONT_KEY);
 } catch {
-  // storage blocked: nothing was saved there to remove
+  // storage blocked
 }
 
-const KEYS = {
-  Enter: '\r', Backspace: '\x7f', Tab: '\t', ArrowUp: '\x1b[A', ArrowDown: '\x1b[B', ArrowRight: '\x1b[C',
-  ArrowLeft: '\x1b[D', Home: '\x1b[H', End: '\x1b[F', Delete: '\x1b[3~', PageUp: '\x1b[5~', PageDown: '\x1b[6~',
-};
-
-// The bytes a key sends, or null for keys the terminal doesn't get.
-function bytesFor(e) {
-  if (e.metaKey) return null;
-  if (e.ctrlKey && /^[a-z]$/i.test(e.key)) return String.fromCharCode(e.key.toUpperCase().charCodeAt(0) - 64);
-  if (KEYS[e.key]) return e.shiftKey && e.key === 'Tab' ? '\x1b[Z' : KEYS[e.key];
-  if (e.key.length === 1 && !e.ctrlKey) return e.key;
-  return null;
-}
-
-function span(r, text, cls) {
-  const s = document.createElement('span');
-  s.textContent = text;
-  if (cls) s.className = cls;
-  // Colours come checked from the engine; CSSOM drops anything invalid.
-  if (r.fg) s.style.color = r.fg;
-  if (r.bg) s.style.backgroundColor = r.bg;
-  if (r.b) s.style.fontWeight = '700';
-  if (r.i) s.style.fontStyle = 'italic';
-  if (r.u) s.style.textDecoration = 'underline';
-  if (r.d) s.style.opacity = '0.6';
-  return s;
-}
-
-// One screen row, padded to exactly cols cells, with the cursor (a block
-// over the cell at cursorCol, or none) drawn into it. A cell is a code point.
-function row(runs, cols, cursorCol) {
-  const el = h('div', { class: 'tv-row' });
-  let at = 0;
-  for (const r of runs) {
-    const chars = Array.from(r.t);
-    const i = cursorCol === null ? -1 : cursorCol - at;
-    if (i >= 0 && i < chars.length) {
-      if (i > 0) el.append(span(r, chars.slice(0, i).join('')));
-      el.append(span(r, chars[i], 'tv-cursor'));
-      if (i + 1 < chars.length) el.append(span(r, chars.slice(i + 1).join('')));
-    } else {
-      el.append(span(r, r.t));
-    }
-    at += chars.length;
+function disownKeepalive(body) {
+  try {
+    fetch('/api/term/disown', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      keepalive: true,
+    }).catch(() => {});
+  } catch {
+    // page unloading
   }
-  if (at < cols) {
-    const c = cursorCol !== null && cursorCol >= at && cursorCol < cols ? cursorCol - at : -1;
-    if (c < 0) el.append(' '.repeat(cols - at));
-    else el.append(' '.repeat(c), span({}, ' ', 'tv-cursor'), ' '.repeat(cols - at - c - 1));
-  }
-  return el;
-}
-
-// Shared terminal screen DOM, cell measurement, colour updates and notices.
-function createSurface(label, cls = '') {
-  const grid = h('div', { class: 'tv-grid' });
-  const scroll = h('div', { class: 'tv-scroll' }, grid);
-  const root = h('div', { class: cls ? `tv ${cls}` : 'tv', tabindex: '0', 'aria-label': `${label}. Click to type` }, scroll);
-  let cell = null;
-
-  function measure() {
-    if (cell || !scroll.clientWidth) return cell;
-    const probe = h('div', { class: 'tv-row tv-probe' }, 'M'.repeat(100));
-    grid.append(probe);
-    const r = probe.getBoundingClientRect();
-    const z = window.agentdeskZoom || 1;
-    probe.remove();
-    if (r.width) {
-      cell = { w: r.width / z / 100, h: r.height / z };
-      // Rows exactly one font line tall, so box-drawing lines meet.
-      root.style.setProperty('--tv-line', `${cell.h}px`);
-    }
-    return cell;
-  }
-
-  function draw(out) {
-    const atBottom = grid.childElementCount === 0 || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 24;
-    measure();
-    if (out.bg) root.style.setProperty('--tv-bg', out.bg);
-    if (out.fg) root.style.setProperty('--tv-fg', out.fg);
-    const cur = out.cursor?.visible ? out.cursor : null;
-    grid.replaceChildren(...(out.lines ?? []).map((runs, i) => row(runs, out.cols, cur && cur.row === i ? cur.col : null)));
-    if (atBottom) scroll.scrollTop = scroll.scrollHeight;
-  }
-
-  function notice(text, extra = null) {
-    root.style.removeProperty('--tv-bg');
-    root.style.removeProperty('--tv-fg');
-    grid.replaceChildren(h('div', { class: 'tv-closed' }, h('p', {}, text), extra));
-  }
-
-  return { root, scroll, grid, measure, draw, notice, clear: () => grid.replaceChildren() };
-}
-
-// Keyboard, double-Esc blur, bracketed paste and click-to-focus for a surface.
-function wireInput(surface, { ready, onSend }) {
-  let outbox = '';
-  let sendTimer = null;
-  let escAt = 0;
-  let escTimer = null;
-  let lastKeyAt = 0;
-
-  const nextDelay = () => (Date.now() - lastKeyAt < BURST_MS ? FAST_MS : document.hasFocus() ? VISIBLE_MS : BACKGROUND_MS);
-
-  function flush() {
-    sendTimer = null;
-    const text = outbox;
-    outbox = '';
-    if (text && ready()) onSend(text);
-  }
-
-  function send(text) {
-    lastKeyAt = Date.now();
-    outbox += text;
-    if (!sendTimer) sendTimer = setTimeout(flush, SEND_MS);
-  }
-
-  function clear() {
-    clearTimeout(sendTimer);
-    clearTimeout(escTimer);
-    sendTimer = null;
-    escTimer = null;
-    escAt = 0;
-    outbox = '';
-  }
-
-  surface.root.addEventListener('keydown', (e) => {
-    if (!ready() || e.target !== surface.root) return; // only keys typed into the terminal itself
-    // Keys here belong to the terminal: no composer, no prompt answers, no
-    // closing of panels. Cmd shortcuts stay with the app (cmd+v pastes,
-    // cmd + and - zoom everything, the terminal too).
-    e.stopPropagation();
-    if (e.metaKey) return;
-    e.preventDefault();
-    if (e.key === 'Escape') {
-      if (Date.now() - escAt < DOUBLE_ESC_MS) { clearTimeout(escTimer); escAt = 0; surface.root.blur(); return; }
-      escAt = Date.now();
-      escTimer = setTimeout(() => send('\x1b'), DOUBLE_ESC_MS);
-      return;
-    }
-    const bytes = bytesFor(e);
-    if (bytes) send(bytes);
-  });
-  surface.root.addEventListener('paste', (e) => {
-    if (!ready()) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const text = e.clipboardData?.getData('text') ?? '';
-    if (text) send(`\x1b[200~${text}\x1b[201~`);
-  });
-  surface.scroll.addEventListener('mousedown', () => { if (ready()) surface.root.focus(); });
-
-  return { nextDelay, clear };
 }
 
 // key(): the front chat (null shows nothing). id: which of the chat's
@@ -194,15 +46,14 @@ function wireInput(surface, { ready, onSend }) {
 export function createTermView({ key, id = '', label = 'Terminal', onEnded = () => {} }) {
   const which = id ? { id } : {};
   const surface = createSurface(label);
-  // The panel puts this on the bar above the terminal (its own tab bar).
   const closeBtn = h('button', { type: 'button', class: 'icon-btn tv-close', title: 'Close this terminal pane in Rex', 'aria-label': 'Close terminal',
     onclick: () => closeShell() }, icon('power'));
   let running = false;
-  let timer = null;
-  let hash = '';
-  let shown = null; // the chat key now drawn
-  let opening = false; // the user asked for a terminal and it is on its way
-  let sized = ''; // the "cols x rows" last asked for
+  let stream = null;
+  let shown = null;
+  let opening = false;
+  let sized = '';
+  let inFlightSig = '';
   let resizeTimer = null;
 
   const shell = () => (shown ? shells.get(slot(shown, id)) ?? null : null);
@@ -210,37 +61,86 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
 
   const input = wireInput(surface, {
     ready: () => Boolean(shell()),
-    onSend: (text) => {
+    onSend: async (text) => {
       const s = shell();
-      if (s) post('/api/term/type', { shell: s, text }).then(() => poll()).catch((err) => toast(err.message, 'error'));
+      if (!s) return;
+      try {
+        await post('/api/term/type', { shell: s, text });
+      } catch (err) {
+        toast(err.message, 'error');
+      }
     },
   });
 
-  async function fitShell() {
+  function stopStream() {
+    if (stream) { stream.stop(); stream = null; }
+  }
+
+  async function fitShell(forceMeasure = false) {
     const s = shell();
-    const c = surface.measure();
-    if (!s || !c) return;
-    const style = getComputedStyle(surface.scroll);
-    const w = surface.scroll.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    const ht = surface.scroll.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-    const cols = Math.max(MIN_COLS, Math.floor(w / c.w));
-    const rows = Math.max(MIN_ROWS, Math.floor(ht / c.h));
-    if (`${s} ${cols}x${rows}` === sized) return;
-    sized = `${s} ${cols}x${rows}`;
+    if (!running || !s || !surface.root.isConnected) return;
+    if (surface.scroll.closest('.panel-sliding')) { fitSoon(forceMeasure); return; }
+    const dims = surface.fitMetrics(forceMeasure);
+    if (!dims) return;
+    const sig = `${s} ${dims.cols}x${dims.rows}`;
+    if (sig === inFlightSig || (!forceMeasure && sig === sized)) return;
+    inFlightSig = sig;
     try {
-      await post('/api/term/resize', { shell: s, cols, rows });
-      hash = '';
-      poll();
+      await post('/api/term/resize', { shell: s, cols: dims.cols, rows: dims.rows, own: true });
+      sized = sig;
     } catch (err) {
-      toast(err.message, 'error');
+      sized = '';
+      if (err.status !== 404 && err.status !== 409) toast(err.message, 'error');
+    } finally {
+      if (inFlightSig === sig) inFlightSig = '';
     }
   }
 
-  const fitSoon = () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(fitShell, RESIZE_MS); };
+  function fitSoon(forceMeasure = false) {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => fitShell(forceMeasure), RESIZE_MS);
+  }
 
   function showClosed(text) {
+    stopStream();
     closeBtn.hidden = true;
     surface.notice(text, h('button', { type: 'button', class: 'btn small', onclick: () => openShell() }, icon('terminal', 'icon tiny'), 'Open a terminal'));
+  }
+
+  function startStream() {
+    stopStream();
+    const s = shell();
+    if (!running || !s || !surface.root.isConnected) return;
+    stream = connectTermStream({ shell: s }, {
+      onFrame: (out) => {
+        if (shell() !== s) return;
+        surface.draw(out);
+      },
+      onEnded: (reason) => {
+        if (shell() !== s) return;
+        shells.delete(slot(shown, id));
+        showClosed(reason ? `The terminal is gone (${reason}).` : 'The terminal is gone.');
+        onEnded();
+      },
+      probe: async () => {
+        if (shell() !== s) return false;
+        try {
+          const out = await get('/api/term', { shell: s });
+          if (shell() === s && !out.same) surface.draw(out);
+          return true;
+        } catch (err) {
+          if (err.status === 404 || err.status === 409) {
+            if (shell() === s) {
+              shells.delete(slot(shown, id));
+              showClosed(`The terminal is gone (${err.message}).`);
+              onEnded();
+            }
+            return false;
+          }
+          return true;
+        }
+      },
+    });
   }
 
   async function openShell() {
@@ -248,10 +148,9 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
     if (!k) return;
     try {
       shells.set(slot(k, id), (await post('/api/shell', { key: k, ...which })).shell);
-      hash = '';
       sized = '';
       show(k);
-      fitShell();
+      fitShell(true);
     } catch (err) {
       showClosed(err.message);
     } finally {
@@ -259,60 +158,32 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
     }
   }
 
-  async function poll() {
-    clearTimeout(timer);
-    timer = null;
-    const s = shell();
-    if (!running || !s || !surface.root.isConnected) return;
-    try {
-      const out = await get('/api/term', hash ? { shell: s, since: hash } : { shell: s });
-      if (shell() !== s) return; // the front chat changed meanwhile
-      if (!out.same) { hash = out.hash; surface.draw(out); }
-    } catch (err) {
-      // No answer (the engine restarting): keep the shell and try again soon.
-      if (err.status !== 404 && err.status !== 409) {
-        if (running) timer = setTimeout(poll, RETRY_MS);
-        return;
-      }
-      // Its pane was closed (in Rex or here): the panel moves on (onEnded).
-      shells.delete(slot(shown, id));
-      showClosed(`The terminal is gone (${err.message}).`);
-      onEnded();
-      return;
-    }
-    // A hidden tab polls not at all; it picks up again when shown.
-    if (running && !document.hidden) timer = setTimeout(poll, input.nextDelay());
-  }
-
-  // Draw chat k's shell, or offer to open one. Never another chat's.
   function show(k) {
     shown = k;
-    hash = '';
-    clearTimeout(timer);
+    sized = '';
+    stopStream();
     input.clear();
     if (!shell()) {
-      if (opening) { surface.grid.replaceChildren(h('div', { class: 'tv-closed' }, h('p', {}, 'Opening a terminal…'))); return; }
+      if (opening) { surface.grid.replaceChildren(h('div', { class: 'tv-closed' }, h('p', {}, 'Opening a terminal...'))); return; }
       if (k && !looked.has(slot(k, id))) { find(k); return; }
-      // No terminal and none asked for (its pane was closed, or there never was
-      // one): the panel shows another view instead of an empty one.
       showClosed(k ? 'No terminal for this chat yet.' : 'Open a chat first.');
       if (k) onEnded();
       return;
     }
     closeBtn.hidden = false;
     surface.clear();
-    if (running) { poll(); fitSoon(); }
+    if (running) {
+      startStream();
+      fitSoon(false);
+    }
   }
 
-  // Ask the engine for chat k's shell (it never opens one here), then draw
-  // what there is.
   async function find(k) {
     looked.add(slot(k, id));
     surface.clear();
     try {
       shells.set(slot(k, id), (await get('/api/shell', { key: k, ...which })).shell);
     } catch (err) {
-      // None open (404), or an engine without the lookup: no terminal, as before.
       if (err.status !== 404 && err.status !== 405) toast(err.message, 'error');
     }
     if (shown === k) show(k);
@@ -320,90 +191,219 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
 
   async function closeShell() {
     const s = shell();
-    clearTimeout(timer);
+    stopStream();
     try { await post('/api/shell/close', { key: shown, ...which }); } catch (err) { toast(err.message, 'error'); }
     if (shells.get(slot(shown, id)) === s) shells.delete(slot(shown, id));
     showClosed('Terminal closed.');
     onEnded();
   }
 
-  new ResizeObserver(() => { if (running) fitSoon(); }).observe(surface.scroll);
-  window.addEventListener('resize', () => { if (running) fitSoon(); });
-  document.addEventListener('visibilitychange', () => { if (running && !document.hidden) poll(); });
+  new ResizeObserver(() => { if (running) fitSoon(false); }).observe(surface.scroll);
+  watchDisplayChange((force) => { if (running) fitSoon(force); });
+  document.addEventListener('visibilitychange', () => { if (running && !document.hidden) fitSoon(false); });
 
   return {
     root: surface.root,
     actions: closeBtn,
-    // The front chat changed or the tab came into view.
     start: () => {
       running = true;
-      if (key() !== shown) show(key()); else { poll(); fitSoon(); }
+      if (key() !== shown) show(key());
+      else {
+        if (!stream && shell()) startStream();
+        fitSoon(false);
+      }
     },
-    stop: () => { running = false; clearTimeout(timer); timer = null; },
-    reset: () => { shown = null; hash = ''; input.clear(); surface.clear(); },
-    // The user asked for the Terminal view: it shows "Opening" until the
-    // shell is there, rather than moving on (call before it is drawn).
+    stop: () => {
+      running = false;
+      clearTimeout(resizeTimer);
+      resizeTimer = null;
+      stopStream();
+    },
+    reset: () => {
+      shown = null;
+      sized = '';
+      stopStream();
+      input.clear();
+      surface.clear();
+    },
     willOpen: () => { opening = Boolean(key() && !hasShell(key())); },
-    // Open the front chat's shell when the user asks for the Terminal tab.
     open: () => { if (key() && !hasShell(key())) openShell(); else opening = false; },
-    // Close its shell pane in Rex (the panel closed this view).
     close: () => (shell() ? closeShell() : Promise.resolve()),
   };
 }
 
-// The agent's own live Rex pane: polled by chat key, never resized or closed.
+// The agent's own live Rex pane: streamed in real time over rexstream, fitted
+// to Agent Desk's active panel width while focused, and cleanly disowned back
+// to Rex.app's own width whenever you switch away or close the panel.
 export function createRexView({ key, label = 'Rex', onReveal = null }) {
   const surface = createSurface(label, 'tv-rex');
+  const sizeLabel = h('span', { class: 'tv-size-label' }, '');
+  const fitBtn = h('button', { type: 'button', class: 'tv-size-btn', title: 'Fit Rex terminal to this panel',
+    'aria-label': 'Fit Rex terminal to this panel', onclick: () => fitNow(true, true) }, icon('fit', 'icon tiny'), sizeLabel);
+  fitBtn.hidden = true;
   const revealBtn = h('button', { type: 'button', class: 'icon-btn tv-reveal', title: 'Show in Rex', 'aria-label': 'Show in Rex',
-    onclick: () => onReveal?.() }, icon('panel'));
+    onclick: () => {
+      if (shown) disown(shown);
+      onReveal?.();
+    } }, icon('panel'));
   revealBtn.hidden = true;
+  const actions = h('span', { class: 'tv-actions' }, fitBtn, revealBtn);
+
   let running = false;
-  let timer = null;
-  let hash = '';
+  let stream = null;
   let shown = null;
   let alive = false;
-  let pollSeq = 0;
+  let owned = false;
+  let lastCols = 0;
+  let lastRows = 0;
+  let sized = '';
+  let inFlightSig = '';
+  let resizeTimer = null;
+  let blurTimer = null;
+
+  const canOwn = () => Boolean(running && alive && shown && !document.hidden && document.hasFocus() && surface.root.isConnected);
+
+  function updateSizeBadge(cols, rows, isOwned) {
+    lastCols = cols || 0;
+    lastRows = rows || 0;
+    owned = Boolean(isOwned);
+    const hasDims = lastCols > 0 && lastRows > 0;
+    fitBtn.hidden = !alive || !hasDims;
+    surface.root.classList.toggle('tv-fitted', owned);
+    if (!hasDims) return;
+    const dims = `${lastCols}x${lastRows}`;
+    sizeLabel.textContent = owned ? dims : `Rex ${dims}`;
+    fitBtn.classList.toggle('external', !owned);
+    fitBtn.title = owned ? `Fitted to panel (${dims}). Click to re-fit.` : `Sized to Rex (${dims}). Click to fit to this panel.`;
+    fitBtn.setAttribute('aria-label', owned ? `Terminal ${dims}, fitted to panel` : `Terminal ${dims} in Rex, click to fit to panel`);
+  }
+
+  function clearTimers() {
+    clearTimeout(resizeTimer);
+    resizeTimer = null;
+    clearTimeout(blurTimer);
+    blurTimer = null;
+  }
+
+  function stopStream() {
+    if (stream) { stream.stop(); stream = null; }
+  }
+
+  function disown(targetKey, keepalive = false) {
+    if (!targetKey) return;
+    sized = '';
+    if (targetKey === shown) owned = false;
+    if (keepalive) {
+      disownKeepalive({ key: targetKey });
+      return;
+    }
+    post('/api/term/disown', { key: targetKey }).catch(() => {});
+  }
+
+  async function fitNow(forceMeasure = false, explicit = false) {
+    const k = shown;
+    if (!k || !alive || !running || !surface.root.isConnected) return;
+    if (!explicit && !canOwn()) return;
+    if (!explicit && surface.scroll.closest('.panel-sliding')) { fitSoon(forceMeasure); return; }
+    const dims = surface.fitMetrics(forceMeasure);
+    if (!dims) return;
+    const sig = `${k} ${dims.cols}x${dims.rows}`;
+    if (sig === inFlightSig) return;
+    if (!explicit && !forceMeasure && owned && sig === sized) return;
+    inFlightSig = sig;
+    try {
+      const res = await post('/api/term/resize', { key: k, cols: dims.cols, rows: dims.rows, own: true });
+      sized = sig;
+      if (shown === k) updateSizeBadge(res.cols ?? dims.cols, res.rows ?? dims.rows, res.owned ?? true);
+    } catch (err) {
+      sized = '';
+      if (err.status !== 404 && err.status !== 409) toast(err.message, 'error');
+    } finally {
+      if (inFlightSig === sig) inFlightSig = '';
+    }
+  }
+
+  function fitSoon(forceMeasure = false) {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => fitNow(forceMeasure, false), RESIZE_MS);
+  }
 
   const input = wireInput(surface, {
     ready: () => Boolean(shown && alive),
-    onSend: (text) => {
+    onInteract: () => {
+      clearTimeout(blurTimer);
+      blurTimer = null;
+      if (!owned) fitNow(false, true);
+    },
+    onSend: async (text) => {
       const k = shown;
-      if (k) post('/api/term/type', { key: k, text }).then(() => poll()).catch((err) => toast(err.message, 'error'));
+      if (!k) return;
+      try {
+        await post('/api/term/type', { key: k, text });
+      } catch (err) {
+        toast(err.message, 'error');
+      }
     },
   });
 
-  async function poll() {
-    clearTimeout(timer);
-    timer = null;
+  function startStream() {
+    stopStream();
     const k = shown;
     if (!running || !k || !alive || !surface.root.isConnected) return;
-    const seq = ++pollSeq;
-    try {
-      const out = await get('/api/term', hash ? { key: k, since: hash } : { key: k });
-      if (seq !== pollSeq || shown !== k) return;
-      if (!out.same) { hash = out.hash; surface.draw(out); }
-    } catch (err) {
-      if (seq !== pollSeq || shown !== k) return;
-      if (err.status !== 404 && err.status !== 409) {
-        if (running) timer = setTimeout(poll, RETRY_MS);
-        return;
-      }
-      alive = false;
-      revealBtn.hidden = true;
-      surface.notice('This agent is no longer running in Rex.');
-      return;
-    }
-    if (running && alive && !document.hidden) timer = setTimeout(poll, input.nextDelay());
+    stream = connectTermStream({ key: k }, {
+      onFrame: (out) => {
+        if (shown !== k) return;
+        surface.draw(out);
+        updateSizeBadge(out.cols, out.rows, out.owned);
+      },
+      onEnded: () => {
+        if (shown !== k) return;
+        alive = false;
+        owned = false;
+        fitBtn.hidden = true;
+        revealBtn.hidden = true;
+        surface.notice('This agent is no longer running in Rex.');
+      },
+      probe: async () => {
+        if (shown !== k) return false;
+        try {
+          const out = await get('/api/term', { key: k });
+          if (shown === k && !out.same) {
+            surface.draw(out);
+            updateSizeBadge(out.cols, out.rows, out.owned);
+          }
+          return true;
+        } catch (err) {
+          if (err.status === 404 || err.status === 409) {
+            if (shown === k) {
+              alive = false;
+              owned = false;
+              fitBtn.hidden = true;
+              revealBtn.hidden = true;
+              surface.notice('This agent is no longer running in Rex.');
+            }
+            return false;
+          }
+          return true;
+        }
+      },
+    });
   }
 
   function show(k) {
+    const prev = shown;
+    if (prev && prev !== k && owned) disown(prev);
     shown = k;
-    hash = '';
     alive = Boolean(k);
-    pollSeq += 1;
-    clearTimeout(timer);
-    timer = null;
+    owned = false;
+    sized = '';
+    lastCols = 0;
+    lastRows = 0;
+    clearTimers();
+    stopStream();
     input.clear();
+    fitBtn.hidden = true;
+    surface.root.classList.remove('tv-fitted');
     if (!k) {
       revealBtn.hidden = true;
       surface.notice('Open a chat first.');
@@ -411,33 +411,91 @@ export function createRexView({ key, label = 'Rex', onReveal = null }) {
     }
     revealBtn.hidden = !onReveal;
     surface.clear();
-    if (running) poll();
+    if (running) {
+      startStream();
+      if (canOwn()) fitSoon(false);
+    }
   }
 
-  document.addEventListener('visibilitychange', () => { if (running && alive && !document.hidden) poll(); });
+  new ResizeObserver(() => {
+    if (running && alive) fitSoon(false);
+  }).observe(surface.scroll);
+
+  watchDisplayChange((force) => {
+    if (running && alive) fitSoon(force);
+  });
+
+  window.addEventListener('focus', () => {
+    clearTimeout(blurTimer);
+    blurTimer = null;
+    if (running && alive && shown) fitNow(false, false);
+  });
+
+  window.addEventListener('blur', () => {
+    if (!running || !alive || !shown) return;
+    clearTimeout(blurTimer);
+    const target = shown;
+    blurTimer = setTimeout(() => {
+      blurTimer = null;
+      if (!document.hasFocus() && shown === target) disown(target);
+    }, BLUR_DISOWN_MS);
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (!running || !alive || !shown) return;
+    if (document.hidden) disown(shown);
+    else if (document.hasFocus()) fitNow(false, false);
+  });
+
+  window.addEventListener('pagehide', () => {
+    if (shown && owned) disown(shown, true);
+  });
 
   return {
     root: surface.root,
-    actions: onReveal ? revealBtn : null,
+    actions,
     start: () => {
       const was = running;
       running = true;
       const k = key();
       if (k !== shown) show(k);
-      else if (!was) { alive = Boolean(k); revealBtn.hidden = !alive || !onReveal; if (alive) poll(); }
-      else if (alive) poll();
+      else if (!was) {
+        alive = Boolean(k);
+        revealBtn.hidden = !alive || !onReveal;
+        if (alive) {
+          startStream();
+          if (canOwn()) fitSoon(false);
+        }
+      } else if (alive) {
+        if (!stream) startStream();
+        if (canOwn()) fitSoon(false);
+      }
     },
-    stop: () => { running = false; clearTimeout(timer); timer = null; },
+    stop: () => {
+      const target = shown;
+      const wasOwned = owned;
+      running = false;
+      clearTimers();
+      stopStream();
+      if (target && wasOwned) disown(target);
+    },
     reset: () => {
+      const target = shown;
+      const wasOwned = owned;
       shown = null;
-      hash = '';
       alive = false;
-      pollSeq += 1;
-      clearTimeout(timer);
-      timer = null;
+      owned = false;
+      sized = '';
+      lastCols = 0;
+      lastRows = 0;
+      clearTimers();
+      stopStream();
       input.clear();
+      fitBtn.hidden = true;
       revealBtn.hidden = true;
+      surface.root.classList.remove('tv-fitted');
       surface.clear();
+      if (target && wasOwned) disown(target);
     },
   };
 }

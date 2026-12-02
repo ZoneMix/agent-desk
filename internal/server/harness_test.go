@@ -64,6 +64,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 	t.Setenv("HOME", home)
 	t.Setenv("REX_BIN_DIR", filepath.Join(home, "rexbin"))
+	t.Setenv("REX_SERVER", "")
 	t.Setenv("AGENTDESK_REPO", "")
 	for _, p := range []string{filepath.Join(home, "rexbin", "rex"), filepath.Join(home, ".local", "bin", "agentdesk")} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {

@@ -84,7 +84,7 @@ func (s *Server) openShell(r *http.Request, q request) (any, error) {
 		e.mu.Unlock()
 	}()
 	if found {
-		if _, _, err := agents.Size(ref.agent()); err == nil {
+		if e.termAlive(r.Context(), ref.agent()) {
 			return map[string]string{"shell": ref.block}, nil
 		}
 		open-- // its pane is gone: this one replaces it
@@ -100,8 +100,12 @@ func (s *Server) openShell(r *http.Request, q request) (any, error) {
 	if err != nil {
 		return nil, fail(http.StatusConflict, "could not open a terminal: "+err.Error())
 	}
+	storedSession := session
+	if a.Session != "" && a.SessionID != "" {
+		storedSession = a.SessionID
+	}
 	e.mu.Lock()
-	e.shells[name] = shellRef{session: session, block: block, chat: q.Key}
+	e.shells[name] = shellRef{session: storedSession, block: block, chat: q.Key}
 	e.saveShellsLocked()
 	e.mu.Unlock()
 	logAction(r, "opened a terminal", q.Key, a.Cwd)
@@ -126,7 +130,7 @@ func (s *Server) findShell(r *http.Request, _ request) (any, error) {
 	if !found {
 		return nil, fail(http.StatusNotFound, "no terminal is open there")
 	}
-	if _, _, err := agents.Size(ref.agent()); err != nil {
+	if !e.termAlive(r.Context(), ref.agent()) {
 		return nil, fail(http.StatusNotFound, "that terminal's pane was closed")
 	}
 	return map[string]string{"shell": ref.block}, nil

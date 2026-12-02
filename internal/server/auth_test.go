@@ -109,6 +109,8 @@ func TestBearerRefusals(t *testing.T) {
 		{"/api/threads/new", map[string]any{"project": "none", "title": "t", "prompt": "p", "bypass": true, "confirm": bypassConfirm}},
 		{"/api/term/type", map[string]any{"shell": "block:none", "text": "ls"}},
 		{"/api/term/resize", map[string]any{"shell": "block:none", "cols": 80, "rows": 24}},
+		{"/api/term/resize", map[string]any{"key": "agent:block:none", "cols": 80, "rows": 24, "own": true}},
+		{"/api/term/disown", map[string]any{"key": "agent:block:none"}},
 		{"/api/shell", map[string]any{"key": "agent:block:none"}},
 		{"/api/shell/close", map[string]any{"key": "agent:block:none"}},
 		{"/api/errors", map[string]any{"message": ""}},

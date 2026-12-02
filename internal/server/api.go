@@ -59,6 +59,7 @@ type request struct {
 	Base      string        `json:"base"`
 	Force     bool          `json:"force"`
 	Remove    bool          `json:"remove"`
+	Own       bool          `json:"own"`
 }
 
 type httpError struct {
@@ -110,6 +111,7 @@ func (s *Server) baseRoutes() map[string]func(*http.Request, request) (any, erro
 		"POST /api/shell":       s.openShell,
 		"POST /api/shell/close": s.closeShell,
 		"POST /api/term/resize": s.termResize,
+		"POST /api/term/disown": s.termDisown,
 		"GET /api/folders":      func(*http.Request, request) (any, error) { return map[string]any{"folders": s.engine.Projects()}, nil },
 		"POST /api/send":        s.send,
 		"POST /api/answer":      s.answer,

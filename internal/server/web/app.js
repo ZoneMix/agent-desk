@@ -58,6 +58,7 @@ function fitDensity() {
   // vh units ignore zoom; styles divide by --z to fill the window.
   document.documentElement.style.setProperty('--z', String(z));
   window.agentdeskZoom = z;
+  window.dispatchEvent(new Event('agentdesk:zoom'));
 }
 fitDensity();
 
