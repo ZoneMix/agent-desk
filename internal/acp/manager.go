@@ -54,35 +54,42 @@ func DefaultProviders() map[string]Provider {
 	}
 }
 
-// SessionRecord is lightweight persisted metadata for an active or recent ACP session.
+// SessionRecord is persisted metadata for an active, dormant, or stopped ACP session.
 type SessionRecord struct {
-	Key            string `json:"key"`
-	SessionID      string `json:"sessionId"`
-	Agent          string `json:"agent"`
-	Title          string `json:"title,omitempty"`
-	Cwd            string `json:"cwd"`
-	WorktreeBranch string `json:"worktreeBranch,omitempty"`
-	Model          string `json:"model,omitempty"`
-	Effort         string `json:"effort,omitempty"`
-	Mode           string `json:"mode,omitempty"`
-	Bypass         bool   `json:"bypass,omitempty"`
-	State          string `json:"state"`
-	CreatedAt      string `json:"createdAt"`
-	UpdatedAt      string `json:"updatedAt"`
+	Key            string         `json:"key"`
+	SessionID      string         `json:"sessionId"`
+	Agent          string         `json:"agent"`
+	Title          string         `json:"title,omitempty"`
+	Cwd            string         `json:"cwd"`
+	WorktreeBranch string         `json:"worktreeBranch,omitempty"`
+	Model          string         `json:"model,omitempty"`
+	Effort         string         `json:"effort,omitempty"`
+	Mode           string         `json:"mode,omitempty"`
+	Bypass         bool           `json:"bypass,omitempty"`
+	State          string         `json:"state"`
+	Preview        string         `json:"preview,omitempty"`
+	Size           int64          `json:"size,omitempty"`
+	ConfigOptions  []ConfigOption `json:"configOptions,omitempty"`
+	Models         *ModelsState   `json:"models,omitempty"`
+	Modes          *ModesState    `json:"modes,omitempty"`
+	CreatedAt      string         `json:"createdAt"`
+	UpdatedAt      string         `json:"updatedAt"`
 }
 
-// Manager owns all live ACP sessions, provider lookup, debounced change
-// notifications, and lightweight metadata persistence in acp.json.
+// Manager owns all live ACP sessions, dormant session recovery, provider lookup,
+// debounced change notifications, and metadata/history persistence.
 type Manager struct {
 	providers  map[string]Provider
 	onChange   func(chatKey string)
 	mcpBuilder func(chatKey, dir string) []MCPServer
 	debounce   time.Duration
 	statePath  string
+	historyDir string
 
 	mu       sync.Mutex
 	sessions map[string]*Session
 	records  map[string]SessionRecord
+	resuming map[string]chan struct{}
 
 	notifyMu     sync.Mutex
 	notifyClosed bool
@@ -92,7 +99,6 @@ type Manager struct {
 }
 
 // NewManager creates a Manager with the built-in providers (agy, grok).
-// mcpBuilder runs before session/new (chatKey is empty until sessionId exists).
 func NewManager(onChange func(chatKey string), mcpBuilder func(chatKey, dir string) []MCPServer) *Manager {
 	return NewManagerWithProviders(DefaultProviders(), onChange, mcpBuilder)
 }
@@ -101,10 +107,14 @@ func NewManager(onChange func(chatKey string), mcpBuilder func(chatKey, dir stri
 func NewManagerWithProviders(providers map[string]Provider, onChange func(chatKey string), mcpBuilder func(chatKey, dir string) []MCPServer) *Manager {
 	copied := make(map[string]Provider, len(providers))
 	maps.Copy(copied, providers)
+	stateDir := store.StateDir()
 	m := &Manager{
 		providers: copied, onChange: onChange, mcpBuilder: mcpBuilder,
-		debounce: defaultNotifyDebounce, statePath: filepath.Join(store.StateDir(), "acp.json"),
-		sessions: map[string]*Session{}, records: map[string]SessionRecord{}, timers: map[string]*time.Timer{},
+		debounce: defaultNotifyDebounce,
+		statePath: filepath.Join(stateDir, "acp.json"),
+		historyDir: filepath.Join(stateDir, "acp-history"),
+		sessions: map[string]*Session{}, records: map[string]SessionRecord{},
+		resuming: map[string]chan struct{}{}, timers: map[string]*time.Timer{},
 	}
 	m.loadRecords()
 	return m
@@ -146,6 +156,81 @@ func (m *Manager) Create(ctx context.Context, agent, dir string, bypass bool, wo
 	return &snap, nil
 }
 
+// GetOrResume returns a live session for key, or lazily spawns and resumes a
+// dormant session via session/load -> session/resume -> session/new fallback.
+func (m *Manager) GetOrResume(ctx context.Context, key string) (*Session, error) {
+	for {
+		m.mu.Lock()
+		if sess, ok := m.sessions[key]; ok && !sess.isClosed() {
+			m.mu.Unlock()
+			return sess, nil
+		}
+		if waitCh, busy := m.resuming[key]; busy {
+			m.mu.Unlock()
+			select {
+			case <-waitCh:
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		rec, ok := m.records[key]
+		if !ok || rec.State == "stopped" {
+			m.mu.Unlock()
+			return nil, ErrNotFound
+		}
+		waitCh := make(chan struct{})
+		m.resuming[key] = waitCh
+		m.mu.Unlock()
+
+		sess, err := m.resumeRecord(ctx, rec)
+
+		m.mu.Lock()
+		delete(m.resuming, key)
+		close(waitCh)
+		m.mu.Unlock()
+		return sess, err
+	}
+}
+
+func (m *Manager) resumeRecord(ctx context.Context, rec SessionRecord) (*Session, error) {
+	argv, err := m.resolveArgv(rec.Agent, rec.Bypass)
+	if err != nil {
+		return nil, err
+	}
+	savedMsgs, savedRev := m.readHistoryFile(rec.Key)
+
+	sess := newSession(rec.Agent, rec.Cwd, rec.Bypass, rec.WorktreeBranch, m.notify, m.onSessionExit)
+	sess.restoreRecordMeta(rec)
+	client, err := StartClient(rec.Cwd, argv, ClientHandlers{
+		OnNotify: sess.handleNotify, OnRequest: sess.handleRequest, OnExit: sess.handleExit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	sess.setClient(client)
+
+	res, err := m.openResumedSession(ctx, client, sess, rec)
+	if err != nil {
+		_ = client.Close()
+		return nil, err
+	}
+	sess.finalizeResumeHistory(savedMsgs, savedRev)
+	snap := sess.attachSession(rec.Key, res)
+
+	m.mu.Lock()
+	m.sessions[rec.Key] = sess
+	createdAt := firstNonEmpty(rec.CreatedAt, sess.createdAt.UTC().Format(time.RFC3339))
+	m.records[rec.Key] = recordFromSnapshot(snap, createdAt)
+	recs := m.snapshotRecordsLocked()
+	m.mu.Unlock()
+
+	m.saveSessionHistory(rec.Key, sess)
+	m.saveRecords(recs)
+	m.notify(rec.Key)
+	return sess, nil
+}
+
 func (m *Manager) resolveArgv(agent string, bypass bool) ([]string, error) {
 	prov, ok := m.providers[agent]
 	if !ok {
@@ -161,7 +246,7 @@ func (m *Manager) resolveArgv(agent string, bypass bool) ([]string, error) {
 	return argv, nil
 }
 
-func (m *Manager) openSession(ctx context.Context, client *Client, dir string) (NewSessionResult, error) {
+func (m *Manager) initializeClient(ctx context.Context, client *Client) error {
 	var initRes InitializeResult
 	initParams := InitializeParams{
 		ProtocolVersion:    ProtocolVersion,
@@ -169,17 +254,28 @@ func (m *Manager) openSession(ctx context.Context, client *Client, dir string) (
 		ClientInfo:         ClientInfo{Name: clientName, Version: clientVersion},
 	}
 	if err := client.Call(ctx, MethodInitialize, initParams, &initRes); err != nil {
-		return NewSessionResult{}, fmt.Errorf("acp initialize: %w", err)
+		return fmt.Errorf("acp initialize: %w", err)
 	}
+	return nil
+}
+
+func (m *Manager) mcpServersFor(chatKey, dir string) []MCPServer {
 	var servers []MCPServer
 	if m.mcpBuilder != nil {
-		servers = m.mcpBuilder("", dir)
+		servers = m.mcpBuilder(chatKey, dir)
 	}
 	if servers == nil {
 		servers = []MCPServer{}
 	}
+	return servers
+}
+
+func (m *Manager) openSession(ctx context.Context, client *Client, dir string) (NewSessionResult, error) {
+	if err := m.initializeClient(ctx, client); err != nil {
+		return NewSessionResult{}, err
+	}
 	var created NewSessionResult
-	if err := client.Call(ctx, MethodSessionNew, NewSessionParams{Cwd: dir, MCPServers: servers}, &created); err != nil {
+	if err := client.Call(ctx, MethodSessionNew, NewSessionParams{Cwd: dir, MCPServers: m.mcpServersFor("", dir)}, &created); err != nil {
 		return NewSessionResult{}, fmt.Errorf("acp session/new: %w", err)
 	}
 	if created.SessionID == "" {
@@ -188,18 +284,77 @@ func (m *Manager) openSession(ctx context.Context, client *Client, dir string) (
 	return created, nil
 }
 
-// List returns immutable snapshots for all managed sessions, newest activity first.
+func (m *Manager) openResumedSession(ctx context.Context, client *Client, sess *Session, rec SessionRecord) (NewSessionResult, error) {
+	if err := m.initializeClient(ctx, client); err != nil {
+		return NewSessionResult{}, err
+	}
+	servers := m.mcpServersFor(rec.Key, rec.Cwd)
+	if rec.SessionID != "" {
+		var loaded NewSessionResult
+		err := client.Call(ctx, MethodSessionLoad, LoadSessionParams{
+			SessionID: rec.SessionID, Cwd: rec.Cwd, MCPServers: servers,
+		}, &loaded)
+		if err == nil {
+			if loaded.SessionID == "" {
+				loaded.SessionID = rec.SessionID
+			}
+			return loaded, nil
+		}
+		if ctx.Err() != nil {
+			return NewSessionResult{}, ctx.Err()
+		}
+		sess.clearReplayedMessages()
+
+		var resumed NewSessionResult
+		err = client.Call(ctx, MethodSessionResume, ResumeSessionParams{
+			SessionID: rec.SessionID, Cwd: rec.Cwd, MCPServers: servers,
+		}, &resumed)
+		if err == nil {
+			if resumed.SessionID == "" {
+				resumed.SessionID = rec.SessionID
+			}
+			return resumed, nil
+		}
+		if ctx.Err() != nil {
+			return NewSessionResult{}, ctx.Err()
+		}
+		sess.clearReplayedMessages()
+	}
+
+	var created NewSessionResult
+	if err := client.Call(ctx, MethodSessionNew, NewSessionParams{Cwd: rec.Cwd, MCPServers: servers}, &created); err != nil {
+		return NewSessionResult{}, fmt.Errorf("acp session/new fallback: %w", err)
+	}
+	if created.SessionID == "" {
+		return NewSessionResult{}, errors.New("acp session/new returned empty sessionId")
+	}
+	return created, nil
+}
+
+// List returns immutable snapshots for all live and dormant managed sessions,
+// newest activity first. Explicitly stopped sessions are excluded.
 func (m *Manager) List() []Snapshot {
 	m.mu.Lock()
-	list := make([]*Session, 0, len(m.sessions))
-	for _, s := range m.sessions {
-		list = append(list, s)
+	live := make([]*Session, 0, len(m.sessions))
+	liveKeys := make(map[string]bool, len(m.sessions))
+	for key, s := range m.sessions {
+		live = append(live, s)
+		liveKeys[key] = true
+	}
+	dormant := make([]SessionRecord, 0, len(m.records))
+	for key, rec := range m.records {
+		if !liveKeys[key] && rec.State != "stopped" {
+			dormant = append(dormant, rec)
+		}
 	}
 	m.mu.Unlock()
 
-	snaps := make([]Snapshot, 0, len(list))
-	for _, s := range list {
+	snaps := make([]Snapshot, 0, len(live)+len(dormant))
+	for _, s := range live {
 		snaps = append(snaps, s.State())
+	}
+	for _, rec := range dormant {
+		snaps = append(snaps, snapshotFromRecord(rec))
 	}
 	sort.Slice(snaps, func(i, j int) bool {
 		if snaps[i].LastActivity != snaps[j].LastActivity {
@@ -218,68 +373,132 @@ func (m *Manager) Get(key string) (*Session, bool) {
 	return s, ok
 }
 
-// Messages returns deep-copied messages and revision counter for key.
+// Snapshot returns an immutable view for either a live or dormant session
+// without spawning a child process.
+func (m *Manager) Snapshot(key string) (Snapshot, bool) {
+	m.mu.Lock()
+	if s, ok := m.sessions[key]; ok {
+		m.mu.Unlock()
+		return s.State(), true
+	}
+	rec, ok := m.records[key]
+	m.mu.Unlock()
+	if !ok || rec.State == "stopped" {
+		return Snapshot{}, false
+	}
+	return snapshotFromRecord(rec), true
+}
+
+// Messages returns deep-copied messages and revision counter for key, reading
+// disk passively for dormant sessions without spawning a subprocess.
 func (m *Manager) Messages(key string) ([]transcript.Message, int64, bool) {
-	s, ok := m.Get(key)
-	if !ok {
+	if s, ok := m.Get(key); ok {
+		msgs, rev := s.Messages()
+		return msgs, rev, true
+	}
+	m.mu.Lock()
+	rec, ok := m.records[key]
+	m.mu.Unlock()
+	if !ok || rec.State == "stopped" {
 		return nil, 0, false
 	}
-	msgs, rev := s.Messages()
+	msgs, rev := m.readHistoryFile(key)
+	if rec.Size > rev {
+		rev = rec.Size
+	}
 	return msgs, rev, true
 }
 
-// Stop terminates one session, removes it from active sessions, and updates acp.json.
+// TakeDelta returns and clears pending message deltas for a live session.
+func (m *Manager) TakeDelta(key string) *MessageDelta {
+	s, ok := m.Get(key)
+	if !ok {
+		return nil
+	}
+	return s.TakeDelta()
+}
+
+// Stop terminates a live or dormant session, removes its persisted history, and
+// records it as stopped in acp.json.
 func (m *Manager) Stop(key string) error {
 	m.mu.Lock()
-	sess, ok := m.sessions[key]
-	if !ok {
+	sess, live := m.sessions[key]
+	rec, hasRec := m.records[key]
+	if !live && (!hasRec || rec.State == "stopped") {
 		m.mu.Unlock()
 		return ErrNotFound
 	}
-	delete(m.sessions, key)
+	if live {
+		delete(m.sessions, key)
+	}
 	m.mu.Unlock()
 
-	snap := sess.State()
-	err := sess.Close()
-	snap.State, snap.LastActivity = "stopped", time.Now().UTC().Format(time.RFC3339)
+	var err error
+	var snap Snapshot
+	var createdAt string
+	if live {
+		snap = sess.State()
+		err = sess.Close()
+		snap.State, snap.LastActivity = "stopped", time.Now().UTC().Format(time.RFC3339)
+		createdAt = firstNonEmpty(rec.CreatedAt, sess.createdAt.UTC().Format(time.RFC3339))
+	} else {
+		snap = snapshotFromRecord(rec)
+		snap.State, snap.Dormant, snap.LastActivity = "stopped", false, time.Now().UTC().Format(time.RFC3339)
+		createdAt = rec.CreatedAt
+	}
 
 	m.mu.Lock()
-	createdAt := firstNonEmpty(m.records[key].CreatedAt, sess.createdAt.UTC().Format(time.RFC3339))
 	m.records[key] = recordFromSnapshot(snap, createdAt)
 	recs := m.snapshotRecordsLocked()
 	m.mu.Unlock()
 
+	m.deleteHistoryFile(key)
 	m.saveRecords(recs)
 	m.notify(key)
 	return err
 }
 
-// Shutdown stops all sessions and cancels pending notification timers.
+// Shutdown persists all active session histories, marks them dormant for lazy
+// resume on the next startup, stops child processes, and drains timers.
 func (m *Manager) Shutdown() {
 	m.stopNotify()
 	m.mu.Lock()
-	sessions := make([]*Session, 0, len(m.sessions))
-	now := time.Now().UTC().Format(time.RFC3339)
+	type closingEntry struct {
+		key  string
+		sess *Session
+	}
+	entries := make([]closingEntry, 0, len(m.sessions))
 	for key, s := range m.sessions {
-		sessions = append(sessions, s)
-		rec := m.records[key]
-		rec.State, rec.UpdatedAt = "stopped", now
-		m.records[key] = rec
+		entries = append(entries, closingEntry{key: key, sess: s})
 	}
 	m.sessions = map[string]*Session{}
+	m.mu.Unlock()
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, entry := range entries {
+		m.saveSessionHistory(entry.key, entry.sess)
+		snap := entry.sess.State()
+		snap.State, snap.LastActivity = "dormant", firstNonEmpty(snap.LastActivity, now)
+		m.mu.Lock()
+		createdAt := firstNonEmpty(m.records[entry.key].CreatedAt, entry.sess.createdAt.UTC().Format(time.RFC3339))
+		m.records[entry.key] = recordFromSnapshot(snap, createdAt)
+		m.mu.Unlock()
+	}
+
+	m.mu.Lock()
 	recs := m.snapshotRecordsLocked()
 	m.mu.Unlock()
 
 	var wg sync.WaitGroup
-	for _, s := range sessions {
+	for _, entry := range entries {
 		wg.Add(1)
-		go func(sess *Session) { defer wg.Done(); _ = sess.Close() }(s)
+		go func(sess *Session) { defer wg.Done(); _ = sess.Close() }(entry.sess)
 	}
 	wg.Wait()
 	m.saveRecords(recs)
 }
 
-// Recent returns persisted metadata for active and recent ACP sessions.
+// Recent returns persisted metadata for active, dormant, and stopped ACP sessions.
 func (m *Manager) Recent() []SessionRecord {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -287,6 +506,10 @@ func (m *Manager) Recent() []SessionRecord {
 }
 
 func (m *Manager) onSessionExit(key string, _ error) {
+	m.persistSession(key)
+}
+
+func (m *Manager) persistSession(key string) {
 	m.mu.Lock()
 	sess, ok := m.sessions[key]
 	createdAt := m.records[key].CreatedAt
@@ -294,16 +517,23 @@ func (m *Manager) onSessionExit(key string, _ error) {
 	if !ok {
 		return
 	}
+	m.saveSessionHistory(key, sess)
 	snap := sess.State()
+	rec := recordFromSnapshot(snap, firstNonEmpty(createdAt, sess.createdAt.UTC().Format(time.RFC3339)))
+
 	m.mu.Lock()
-	m.records[key] = recordFromSnapshot(snap, firstNonEmpty(createdAt, sess.createdAt.UTC().Format(time.RFC3339)))
-	recs := m.snapshotRecordsLocked()
+	if cur, stillLive := m.sessions[key]; stillLive && cur == sess {
+		m.records[key] = rec
+		recs := m.snapshotRecordsLocked()
+		m.mu.Unlock()
+		m.saveRecords(recs)
+		return
+	}
 	m.mu.Unlock()
-	m.saveRecords(recs)
 }
 
 func (m *Manager) notify(key string) {
-	if m.onChange == nil || key == "" {
+	if key == "" {
 		return
 	}
 	m.notifyMu.Lock()
@@ -326,7 +556,10 @@ func (m *Manager) notify(key string) {
 			return
 		}
 		defer m.notifyWG.Done()
-		m.onChange(key)
+		m.persistSession(key)
+		if m.onChange != nil {
+			m.onChange(key)
+		}
 	})
 }
 
@@ -354,8 +587,8 @@ func (m *Manager) loadRecords() {
 		if r.Key == "" {
 			continue
 		}
-		if r.State != "stopped" && r.State != "error" {
-			r.State = "stopped"
+		if r.State != "stopped" {
+			r.State = "dormant"
 		}
 		m.records[r.Key] = r
 	}
@@ -384,10 +617,58 @@ func (m *Manager) saveRecords(list []SessionRecord) {
 	_ = store.WriteJSON(m.statePath, list)
 }
 
+func (m *Manager) saveSessionHistory(key string, sess *Session) {
+	hf, needed := sess.pendingHistorySave()
+	if !needed {
+		return
+	}
+	m.persistMu.Lock()
+	err := saveHistory(m.historyPath(key), hf)
+	m.persistMu.Unlock()
+	if err == nil {
+		sess.markHistorySaved(hf.Revision)
+	}
+}
+
+func (m *Manager) readHistoryFile(key string) ([]transcript.Message, int64) {
+	m.persistMu.Lock()
+	hf, ok := loadHistory(m.historyPath(key))
+	m.persistMu.Unlock()
+	if !ok {
+		return nil, 0
+	}
+	return hf.Messages, hf.Revision
+}
+
+func (m *Manager) deleteHistoryFile(key string) {
+	m.persistMu.Lock()
+	removeHistory(m.historyPath(key))
+	m.persistMu.Unlock()
+}
+
 func recordFromSnapshot(s Snapshot, createdAt string) SessionRecord {
 	return SessionRecord{
 		Key: s.Key, SessionID: s.SessionID, Agent: s.Agent, Title: s.Title,
 		Cwd: s.Cwd, WorktreeBranch: s.WorktreeBranch, Model: s.Model, Effort: s.Effort,
-		Mode: s.Mode, Bypass: s.Bypass, State: s.State, CreatedAt: createdAt, UpdatedAt: s.LastActivity,
+		Mode: s.Mode, Bypass: s.Bypass, State: s.State, Preview: s.Preview, Size: s.Size,
+		ConfigOptions: cloneConfigOptions(s.ConfigOptions),
+		Models:        cloneModels(s.Models), Modes: cloneModes(s.Modes),
+		CreatedAt: createdAt, UpdatedAt: s.LastActivity,
+	}
+}
+
+func snapshotFromRecord(r SessionRecord) Snapshot {
+	title := r.Title
+	if title == "" && r.Cwd != "" {
+		title = filepath.Base(r.Cwd)
+	}
+	return Snapshot{
+		Key: r.Key, SessionID: r.SessionID, Agent: r.Agent, Title: title,
+		Project: filepath.Base(r.Cwd), Cwd: r.Cwd, WorktreeBranch: r.WorktreeBranch,
+		State: "idle", Dormant: true, LastActivity: firstNonEmpty(r.UpdatedAt, r.CreatedAt),
+		Model: r.Model, Effort: r.Effort, Mode: r.Mode, Bypass: r.Bypass,
+		Preview: r.Preview, Size: r.Size,
+		ConfigOptions: cloneConfigOptions(r.ConfigOptions),
+		Models:        cloneModels(r.Models), Modes: cloneModes(r.Modes),
 	}
 }

@@ -142,6 +142,8 @@ func (s *fakeServerACP) handleLine(line []byte) {
 		s.sendResult(msg.ID, acp.InitializeResult{ProtocolVersion: acp.ProtocolVersion})
 	case acp.MethodSessionNew:
 		s.handleNew(msg.ID, msg.Params)
+	case acp.MethodSessionLoad:
+		s.handleLoad(msg.ID, msg.Params)
 	case acp.MethodSessionSetConfigOption:
 		s.handleSetConfig(msg.ID, msg.Params)
 	case acp.MethodSessionCancel:
@@ -164,6 +166,19 @@ func (s *fakeServerACP) handleNew(id, raw json.RawMessage) {
 			{Name: "acp-review", Description: "ACP review command"},
 		},
 	})
+	s.sendResult(id, acp.NewSessionResult{SessionID: s.sessID, ConfigOptions: opts})
+}
+
+func (s *fakeServerACP) handleLoad(id, raw json.RawMessage) {
+	var p acp.LoadSessionParams
+	_ = json.Unmarshal(raw, &p)
+	s.mu.Lock()
+	if p.SessionID != "" {
+		s.sessID = p.SessionID
+	}
+	s.mcpCount = len(p.MCPServers)
+	opts := append([]acp.ConfigOption(nil), s.opts...)
+	s.mu.Unlock()
 	s.sendResult(id, acp.NewSessionResult{SessionID: s.sessID, ConfigOptions: opts})
 }
 
@@ -592,5 +607,82 @@ func TestACPBearerRefusalsAndMCPBuilder(t *testing.T) {
 	}
 	if len(got[0].Env) != 1 || got[0].Env[0].Name != "AGENTDESK_CWD" || got[0].Env[0].Value != dir {
 		t.Fatalf("unexpected MCP env: %+v", got[0].Env)
+	}
+}
+
+func TestACPDormantRestartResumeAndDeltaSSE(t *testing.T) {
+	env := newTestEnv(t)
+	wireFakeACP(t, env)
+	repo := filepath.Join(env.home, "repo")
+	initGitRepo(t, repo)
+
+	status, created := env.call("POST", "/api/new", cookieCred, map[string]any{"agent": "agy", "dir": repo, "transport": "acp"})
+	if status != http.StatusOK {
+		t.Fatalf("new ACP: %d %v", status, created)
+	}
+	key := created["key"].(string)
+
+	// Subscribe to SSE before sending to assert incremental chat_delta emission.
+	evCh, unsub := env.eng.Subscribe()
+	defer unsub()
+
+	if status, body := env.call("POST", "/api/send", cookieCred, map[string]any{"key": key, "text": "before restart"}); status != http.StatusOK {
+		t.Fatalf("send before restart: %d %v", status, body)
+	}
+	waitACPState(t, env, key, "done")
+
+	sawDelta := false
+	deadline := time.After(2 * time.Second)
+	for !sawDelta {
+		select {
+		case ev := <-evCh:
+			if ev.Name == "chat_delta" {
+				var payload struct {
+					Key      string `json:"key"`
+					Messages []any  `json:"messages"`
+				}
+				if json.Unmarshal(ev.Data, &payload) == nil && payload.Key == key && len(payload.Messages) > 0 {
+					sawDelta = true
+				}
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for chat_delta SSE event")
+		}
+	}
+
+	// Simulate server restart: shut down manager and replace with a fresh one reading disk.
+	wireFakeACP(t, env)
+	if _, live := env.eng.acpManager().Get(key); live {
+		t.Fatal("expected dormant session after restart, got live session")
+	}
+	view := chatByKey(t, env.eng.State(), key)
+	if !view.Dormant || view.State != "idle" || !view.InPane {
+		t.Fatalf("dormant ChatView = %+v", view)
+	}
+
+	// Passive endpoints work without spawning a subprocess.
+	if st, msgBody := env.call("GET", "/api/messages?key="+url.QueryEscape(key), cookieCred, nil); st != http.StatusOK {
+		t.Fatalf("GET /api/messages dormant: %d %v", st, msgBody)
+	} else if msgs, _ := msgBody["messages"].([]any); len(msgs) != 2 {
+		t.Fatalf("dormant messages = %v", msgs)
+	}
+	if st, body := env.call("GET", "/api/diff?key="+url.QueryEscape(key), cookieCred, nil); st != http.StatusOK {
+		t.Fatalf("GET /api/diff dormant: %d %v", st, body)
+	}
+	if st, body := env.call("GET", "/api/slash?key="+url.QueryEscape(key), cookieCred, nil); st != http.StatusOK {
+		t.Fatalf("GET /api/slash dormant: %d %v", st, body)
+	}
+	if _, live := env.eng.acpManager().Get(key); live {
+		t.Fatal("passive GET routes must not spawn a dormant ACP session")
+	}
+
+	// Queueing a message (the web UI's send path) lazily resumes and delivers.
+	if st, body := env.call("POST", "/api/queue/add", cookieCred, map[string]any{"key": key, "text": "after restart"}); st != http.StatusOK {
+		t.Fatalf("POST /api/queue/add dormant: %d %v", st, body)
+	}
+	waitForACPMessage(t, env, key, "echo:after restart")
+	waitACPState(t, env, key, "done")
+	if _, live := env.eng.acpManager().Get(key); !live {
+		t.Fatal("expected live ACP session after lazy resume")
 	}
 }

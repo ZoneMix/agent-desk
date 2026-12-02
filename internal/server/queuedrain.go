@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -39,6 +40,7 @@ var (
 // chatNow is what the queue needs to know about a chat's agent right now.
 type chatNow struct {
 	agent    agents.Agent
+	isACP    bool
 	acpSess  *acp.Session
 	state    string   // as the page shows it
 	sendable bool     // ready to accept a message now
@@ -81,19 +83,30 @@ func (e *Engine) chatsNow(keys []string) map[string]chatNow {
 			if !isACPKey(k) {
 				continue
 			}
-			sess, ok := m.Get(k)
-			if !ok {
+			if sess, ok := m.Get(k); ok {
+				snap := sess.State()
+				msgs, _ := sess.Messages()
+				out[k] = chatNow{
+					isACP:    true,
+					acpSess:  sess,
+					state:    snap.State,
+					sendable: acpSendable(snap.State),
+					reported: strconv.FormatInt(snap.Size, 10),
+					read:     true,
+					users:    userTexts(msgs),
+				}
 				continue
 			}
-			snap := sess.State()
-			msgs, _ := sess.Messages()
-			out[k] = chatNow{
-				acpSess:  sess,
-				state:    snap.State,
-				sendable: acpSendable(snap.State),
-				reported: strconv.FormatInt(snap.Size, 10),
-				read:     true,
-				users:    userTexts(msgs),
+			if snap, ok := m.Snapshot(k); ok {
+				msgs, _, _ := m.Messages(k)
+				out[k] = chatNow{
+					isACP:    true,
+					state:    snap.State,
+					sendable: acpSendable(snap.State),
+					reported: strconv.FormatInt(snap.Size, 10),
+					read:     true,
+					users:    userTexts(msgs),
+				}
 			}
 		}
 	}
@@ -134,6 +147,7 @@ func (e *Engine) userCount(key, text string) int {
 type delivery struct {
 	key, id, text string
 	agent         agents.Agent
+	isACP         bool
 	acpSess       *acp.Session
 	reported      string
 	seen          int
@@ -166,7 +180,7 @@ func (e *Engine) drainQueues() {
 // prompt that would take the text as its answer.
 func (e *Engine) deliver(d delivery) {
 	var err error
-	if d.acpSess != nil {
+	if d.isACP {
 		err = e.deliverACP(d)
 	} else {
 		err = e.queue.gate(d.agent)
@@ -181,7 +195,7 @@ func (e *Engine) deliver(d delivery) {
 		log.Printf("sent queued message %q to %q", d.id, d.key)
 	}
 	e.publish()
-	if d.acpSess != nil {
+	if d.isACP {
 		if err == nil {
 			e.drainQueues()
 		}
@@ -191,11 +205,25 @@ func (e *Engine) deliver(d delivery) {
 }
 
 func (e *Engine) deliverACP(d delivery) error {
-	snap := d.acpSess.State()
+	sess := d.acpSess
+	if sess == nil {
+		m := e.acpManager()
+		if m == nil {
+			return acp.ErrNotFound
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), pickupWait)
+		defer cancel()
+		var err error
+		sess, err = m.GetOrResume(ctx, d.key)
+		if err != nil {
+			return err
+		}
+	}
+	snap := sess.State()
 	if !acpSendable(snap.State) {
 		return errBusy
 	}
-	if err := d.acpSess.Send(d.text); err != nil {
+	if err := sess.Send(d.text); err != nil {
 		return err
 	}
 	e.captureACPPrompt(snap, d.text)
@@ -287,7 +315,7 @@ func (o *outbox) stepChatLocked(key string, c chatNow, found bool, now time.Time
 		[]store.QueueEvent{{Event: "sending", ID: first.ID}}, false)
 	l.busy = true
 	o.lines[key] = l
-	return &delivery{key: key, id: first.ID, text: first.Text, agent: c.agent, acpSess: c.acpSess, reported: c.reported, seen: marked.Seen, wasWorking: c.state == "working"}, true
+	return &delivery{key: key, id: first.ID, text: first.Text, agent: c.agent, isACP: c.isACP, acpSess: c.acpSess, reported: c.reported, seen: marked.Seen, wasWorking: c.state == "working"}, true
 }
 
 // finish records how a send went: sent waits for its pickup; refused goes

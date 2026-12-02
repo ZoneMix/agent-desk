@@ -177,7 +177,7 @@ export function createGraphTab(ctx) {
     enterFull: () => { if (!full.active()) toggleFull(); },
     exitFull: () => full.exit(),
     panes: () => full.panes(),
-    chatChanged: (key) => full.chatChanged(key),
+    chatChanged: (key, delta) => full.chatChanged(key, delta),
     route: () => (full.active() ? { open: full.openIds() } : null),
     // From the URL: full screen with these panels, once the project loads.
     restore: (r) => { pending = r; render(); },

@@ -23,6 +23,8 @@ const (
 
 	MethodInitialize               = "initialize"
 	MethodSessionNew               = "session/new"
+	MethodSessionLoad              = "session/load"
+	MethodSessionResume            = "session/resume"
 	MethodSessionPrompt            = "session/prompt"
 	MethodSessionCancel            = "session/cancel"
 	MethodSessionSetConfigOption   = "session/set_config_option"
@@ -31,6 +33,7 @@ const (
 	MethodSessionUpdate            = "session/update"
 	MethodSessionRequestPermission = "session/request_permission"
 
+	UpdateUserMessageChunk  = "user_message_chunk"
 	UpdateAgentThoughtChunk = "agent_thought_chunk"
 	UpdateAgentMessageChunk = "agent_message_chunk"
 	UpdateToolCall          = "tool_call"
@@ -175,6 +178,18 @@ func (s MCPServer) MarshalJSON() ([]byte, error) {
 }
 
 type NewSessionParams struct {
+	Cwd        string      `json:"cwd"`
+	MCPServers []MCPServer `json:"mcpServers"`
+}
+
+type LoadSessionParams struct {
+	SessionID  string      `json:"sessionId"`
+	Cwd        string      `json:"cwd"`
+	MCPServers []MCPServer `json:"mcpServers"`
+}
+
+type ResumeSessionParams struct {
+	SessionID  string      `json:"sessionId"`
 	Cwd        string      `json:"cwd"`
 	MCPServers []MCPServer `json:"mcpServers"`
 }

@@ -272,6 +272,11 @@ function connect() {
     panes.forEach((p) => p.chatChanged(key));
     if (view === 'project') projectView.chatChanged(key);
   });
+  events.addEventListener('chat_delta', (e) => {
+    const delta = JSON.parse(e.data);
+    panes.forEach((p) => p.chatChanged(delta.key, delta));
+    if (view === 'project') projectView.chatChanged(delta.key, delta);
+  });
   events.addEventListener('open', () => el('conn').classList.add('live'));
   events.addEventListener('error', () => el('conn').classList.remove('live'));
 }

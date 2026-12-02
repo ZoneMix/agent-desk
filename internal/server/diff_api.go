@@ -21,8 +21,8 @@ func (e *Engine) diffDirForKey(key string) (string, bool) {
 	switch {
 	case isACPKey(key):
 		if m := e.acpManager(); m != nil {
-			if sess, ok := m.Get(key); ok {
-				return sess.Cwd(), true
+			if snap, ok := m.Snapshot(key); ok {
+				return snap.Cwd, true
 			}
 		}
 		return "", false

@@ -250,6 +250,6 @@ export function createThreadsTab(ctx) {
     close: closeThread,
     openId: () => openId,
     pane: () => pane,
-    chatChanged: (key) => pane?.chatChanged(key),
+    chatChanged: (key, delta) => pane?.chatChanged(key, delta),
   };
 }

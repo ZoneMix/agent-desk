@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"os"
@@ -81,7 +82,22 @@ func (e *Engine) Shutdown() {
 }
 
 func (e *Engine) onACPChange(key string) {
-	e.broadcastChat(key)
+	if m := e.acpManager(); m != nil {
+		if delta := m.TakeDelta(key); delta != nil {
+			e.broadcast("chat_delta", map[string]any{
+				"key":      delta.Key,
+				"baseRev":  delta.BaseRev,
+				"size":     delta.Size,
+				"from":     delta.From,
+				"total":    delta.Total,
+				"messages": messagesView(delta.Messages),
+			})
+		} else {
+			e.broadcastChat(key)
+		}
+	} else {
+		e.broadcastChat(key)
+	}
 	e.drainQueues()
 	e.publish()
 }
@@ -149,6 +165,7 @@ func acpView(snap acp.Snapshot, archived bool, customTitle string, queue []store
 		Key:            snap.Key,
 		Kind:           "agent",
 		Transport:      "acp",
+		Dormant:        snap.Dormant,
 		Agent:          snap.Agent,
 		Title:          title,
 		Project:        snap.Project,
@@ -183,6 +200,21 @@ func (s *Server) acpSession(key string) (*acp.Session, error) {
 	return sess, nil
 }
 
+func (s *Server) acpSessionOrResume(ctx context.Context, key string) (*acp.Session, error) {
+	m := s.engine.acpManager()
+	if m == nil {
+		return nil, fail(http.StatusNotFound, "that agent is not running any more")
+	}
+	sess, err := m.GetOrResume(ctx, key)
+	if err != nil {
+		if errors.Is(err, acp.ErrNotFound) {
+			return nil, fail(http.StatusNotFound, "that agent is not running any more")
+		}
+		return nil, fail(http.StatusConflict, err.Error())
+	}
+	return sess, nil
+}
+
 func (s *Server) newACP(r *http.Request, q request, dir, wtBranch string) (any, error) {
 	m := s.engine.acpManager()
 	if m == nil || !m.Supports(q.Agent) {
@@ -209,7 +241,7 @@ func (s *Server) sendACP(r *http.Request, q request) (any, error) {
 	if err := s.refuseCommand(r, nil, q.Key, q.Text); err != nil {
 		return nil, err
 	}
-	sess, err := s.acpSession(q.Key)
+	sess, err := s.acpSessionOrResume(r.Context(), q.Key)
 	if err != nil {
 		return nil, err
 	}
@@ -262,7 +294,7 @@ func (s *Server) chatSettingACP(r *http.Request, q request, what string) (any, e
 		logAction(r, "refused "+what+" change", q.Key, q.Value)
 		return nil, fail(http.StatusForbidden, "agents may change the model or effort only of their own chat")
 	}
-	sess, err := s.acpSession(q.Key)
+	sess, err := s.acpSessionOrResume(r.Context(), q.Key)
 	if err != nil {
 		return nil, err
 	}
@@ -351,7 +383,7 @@ func (s *Server) modeACP(r *http.Request, q request) (any, error) {
 	if strings.TrimSpace(q.Value) == "" {
 		return nil, fail(http.StatusBadRequest, "mode is required")
 	}
-	sess, err := s.acpSession(q.Key)
+	sess, err := s.acpSessionOrResume(r.Context(), q.Key)
 	if err != nil {
 		return nil, err
 	}
@@ -377,12 +409,21 @@ func (s *Server) stopACP(key string) (any, error) {
 }
 
 func (s *Server) slashACP(key string) (any, error) {
-	sess, err := s.acpSession(key)
-	if err != nil {
-		return nil, err
+	m := s.engine.acpManager()
+	if m == nil {
+		return nil, fail(http.StatusNotFound, "that agent is not running any more")
 	}
-	snap := sess.State()
-	items := store.Unique(append(sess.Commands(), store.SlashItems(snap.Agent, snap.Cwd)...))
+	var cmds []store.Slash
+	var snap acp.Snapshot
+	if sess, ok := m.Get(key); ok {
+		snap = sess.State()
+		cmds = sess.Commands()
+	} else if sSnap, ok := m.Snapshot(key); ok {
+		snap = sSnap
+	} else {
+		return nil, fail(http.StatusNotFound, "that agent is not running any more")
+	}
+	items := store.Unique(append(cmds, store.SlashItems(snap.Agent, snap.Cwd)...))
 	if items == nil {
 		items = []store.Slash{}
 	}

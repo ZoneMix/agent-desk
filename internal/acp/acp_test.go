@@ -24,29 +24,32 @@ func TestHelperACPProcess(t *testing.T) {
 		return
 	}
 	legacy := slices.Contains(os.Args, "--legacy")
+	resumeMode := firstNonEmpty(os.Getenv("FAKE_ACP_RESUME_MODE"), "load")
 	sessID := firstNonEmpty(os.Getenv("FAKE_ACP_SESSION_ID"), "sess-1")
-	s := newFakeACPServer(sessID, legacy)
+	s := newFakeACPServer(sessID, legacy, resumeMode)
 	s.serve()
 	os.Exit(0)
 }
 
 type fakeACPServer struct {
-	sessID   string
-	legacy   bool
-	writeMu  sync.Mutex
-	mu       sync.Mutex
-	mcpCount int
-	opts     []ConfigOption
-	models   ModelsState
-	modes    ModesState
-	permCh   map[string]chan PermissionOutcome
-	cancelCh chan struct{}
+	sessID     string
+	legacy     bool
+	resumeMode string
+	writeMu    sync.Mutex
+	mu         sync.Mutex
+	mcpCount   int
+	opts       []ConfigOption
+	models     ModelsState
+	modes      ModesState
+	permCh     map[string]chan PermissionOutcome
+	cancelCh   chan struct{}
 }
 
-func newFakeACPServer(sessID string, legacy bool) *fakeACPServer {
+func newFakeACPServer(sessID string, legacy bool, resumeMode string) *fakeACPServer {
 	s := &fakeACPServer{
-		sessID: sessID,
-		legacy: legacy,
+		sessID:     sessID,
+		legacy:     legacy,
+		resumeMode: resumeMode,
 		models: ModelsState{
 			CurrentModelID: "model-a",
 			AvailableModels: []ModelInfo{
@@ -142,6 +145,10 @@ func (s *fakeACPServer) handleLine(line []byte) {
 		s.handleInit(msg.ID, msg.Params)
 	case MethodSessionNew:
 		s.handleNew(msg.ID, msg.Params)
+	case MethodSessionLoad:
+		s.handleLoad(msg.ID, msg.Params)
+	case MethodSessionResume:
+		s.handleResume(msg.ID, msg.Params)
 	case MethodSessionSetConfigOption, MethodSessionSetModel, MethodSessionSetMode:
 		s.handleSetting(msg.Method, msg.ID, msg.Params)
 	case MethodSessionCancel:
@@ -181,6 +188,46 @@ func (s *fakeACPServer) handleNew(id, raw json.RawMessage) {
 			{Name: "compact", Description: "Compact context"},
 		},
 	})
+	s.sendResult(id, res)
+}
+
+func (s *fakeACPServer) handleLoad(id, raw json.RawMessage) {
+	if s.resumeMode != "load" && s.resumeMode != "load-replay" {
+		s.sendError(id, rpcMethodNotF, "session/load not supported")
+		return
+	}
+	var p LoadSessionParams
+	_ = json.Unmarshal(raw, &p)
+	s.mu.Lock()
+	s.sessID = firstNonEmpty(p.SessionID, s.sessID)
+	s.mcpCount = len(p.MCPServers)
+	res := NewSessionResult{
+		SessionID: s.sessID, Models: cloneModels(&s.models),
+		Modes: cloneModes(&s.modes), ConfigOptions: cloneConfigOptions(s.opts),
+	}
+	s.mu.Unlock()
+	if s.resumeMode == "load-replay" {
+		s.emitChunk(UpdateUserMessageChunk, "replayed prompt")
+		s.emitChunk(UpdateAgentMessageChunk, "replayed answer")
+	}
+	s.sendResult(id, res)
+}
+
+func (s *fakeACPServer) handleResume(id, raw json.RawMessage) {
+	if s.resumeMode != "resume" {
+		s.sendError(id, rpcMethodNotF, "session/resume not supported")
+		return
+	}
+	var p ResumeSessionParams
+	_ = json.Unmarshal(raw, &p)
+	s.mu.Lock()
+	s.sessID = firstNonEmpty(p.SessionID, s.sessID)
+	s.mcpCount = len(p.MCPServers)
+	res := NewSessionResult{
+		SessionID: s.sessID, Models: cloneModels(&s.models),
+		Modes: cloneModes(&s.modes), ConfigOptions: cloneConfigOptions(s.opts),
+	}
+	s.mu.Unlock()
 	s.sendResult(id, res)
 }
 
@@ -760,5 +807,242 @@ func TestRexBlockStrippedAndStopShutdown(t *testing.T) {
 	var recs []SessionRecord
 	if err := json.Unmarshal(raw, &recs); err != nil || len(recs) != 1 || recs[0].State != "stopped" {
 		t.Fatalf("persisted records = %+v err=%v", recs, err)
+	}
+	if _, err := os.Stat(m.historyPath(snap.Key)); !os.IsNotExist(err) {
+		t.Fatalf("history file still exists after explicit Stop: %v", err)
+	}
+}
+
+func makeCountingProviders(legacy bool, spawns *int, mu *sync.Mutex) map[string]Provider {
+	args := []string{os.Args[0], "-test.run=^TestHelperACPProcess$", "--"}
+	if legacy {
+		args = append(args, "--legacy")
+	}
+	return map[string]Provider{
+		"fake": {
+			Name: "fake",
+			Argv: func(bypass bool) []string {
+				mu.Lock()
+				*spawns++
+				mu.Unlock()
+				out := append([]string(nil), args...)
+				if bypass {
+					out = append(out, "--bypass")
+				}
+				return out
+			},
+		},
+	}
+}
+
+func TestPersistenceDormantPassiveReadAndLazyResume(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv(helperEnv, "1")
+	t.Setenv("FAKE_ACP_SESSION_ID", "sess-persist")
+	t.Setenv("FAKE_ACP_RESUME_MODE", "load-replay")
+
+	var mu sync.Mutex
+	spawns := 0
+	providers := makeCountingProviders(false, &spawns, &mu)
+
+	m1 := NewManagerWithProviders(providers, nil, nil)
+	m1.debounce = 5 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	dir := t.TempDir()
+	snap, err := m1.Create(ctx, "fake", dir, false, "agentdesk/persist")
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	sess1, _ := m1.Get(snap.Key)
+	if err := sess1.Send("first turn"); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	waitForState(t, sess1, "done")
+	m1.Shutdown()
+
+	// History file exists with 0600 permissions.
+	assertStateFileMode(t, m1.historyPath(snap.Key))
+
+	// Restart manager: dormant session must surface with zero spawns.
+	spawnsBefore := spawns
+	m2 := NewManagerWithProviders(providers, nil, nil)
+	m2.debounce = 5 * time.Millisecond
+	t.Cleanup(m2.Shutdown)
+
+	if spawns != spawnsBefore {
+		t.Fatalf("startup spawned %d processes, want 0", spawns-spawnsBefore)
+	}
+	list := m2.List()
+	if len(list) != 1 || list[0].Key != snap.Key || !list[0].Dormant || list[0].State != "idle" {
+		t.Fatalf("dormant List() = %+v", list)
+	}
+	if _, live := m2.Get(snap.Key); live {
+		t.Fatal("dormant session should not be in live Get()")
+	}
+	msgs, rev, ok := m2.Messages(snap.Key)
+	if !ok || len(msgs) != 2 || msgs[1].Text != "echo:first turn" || rev == 0 {
+		t.Fatalf("passive Messages() = ok:%v rev:%d msgs:%+v", ok, rev, msgs)
+	}
+	if spawns != spawnsBefore {
+		t.Fatalf("passive Messages() spawned %d processes, want 0", spawns-spawnsBefore)
+	}
+
+	// Concurrent GetOrResume spawns only once and adopts session/load replay.
+	var wg sync.WaitGroup
+	got := make([]*Session, 2)
+	errs := make([]error, 2)
+	for i := range 2 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			got[idx], errs[idx] = m2.GetOrResume(ctx, snap.Key)
+		}(i)
+	}
+	wg.Wait()
+	if errs[0] != nil || errs[1] != nil || got[0] == nil || got[0] != got[1] {
+		t.Fatalf("concurrent GetOrResume = (%v,%v) (%v,%v)", got[0], got[1], errs[0], errs[1])
+	}
+	if spawns != spawnsBefore+1 {
+		t.Fatalf("concurrent GetOrResume spawned %d processes, want 1", spawns-spawnsBefore)
+	}
+	replayed, _, _ := m2.Messages(snap.Key)
+	if len(replayed) != 2 || replayed[0].Kind != transcript.KindUser || replayed[0].Text != "replayed prompt" || replayed[1].Text != "replayed answer" {
+		t.Fatalf("replayed messages = %+v", replayed)
+	}
+	if st := got[0].State(); st.Dormant || st.Key != snap.Key {
+		t.Fatalf("resumed snapshot = %+v", st)
+	}
+}
+
+func TestLazyResumeFallbacksAndDormantStop(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		resumeMode string
+		newID      string
+		wantID     string
+	}{
+		{name: "resume_fallback", resumeMode: "resume", newID: "sess-fb", wantID: "sess-fb"},
+		{name: "new_fallback_keeps_key", resumeMode: "new-only", newID: "sess-rotated", wantID: "sess-rotated"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv(helperEnv, "1")
+			t.Setenv("FAKE_ACP_SESSION_ID", "sess-fb")
+			t.Setenv("FAKE_ACP_RESUME_MODE", tc.resumeMode)
+
+			var mu sync.Mutex
+			spawns := 0
+			providers := makeCountingProviders(false, &spawns, &mu)
+			m1 := NewManagerWithProviders(providers, nil, nil)
+			m1.debounce = 5 * time.Millisecond
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+
+			snap, err := m1.Create(ctx, "fake", t.TempDir(), false, "")
+			if err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			s1, _ := m1.Get(snap.Key)
+			if err := s1.Send("hello"); err != nil {
+				t.Fatalf("Send: %v", err)
+			}
+			waitForState(t, s1, "done")
+			m1.Shutdown()
+
+			t.Setenv("FAKE_ACP_SESSION_ID", tc.newID)
+			m2 := NewManagerWithProviders(providers, nil, nil)
+			m2.debounce = 5 * time.Millisecond
+			t.Cleanup(m2.Shutdown)
+
+			s2, err := m2.GetOrResume(ctx, snap.Key)
+			if err != nil {
+				t.Fatalf("GetOrResume(%s): %v", tc.resumeMode, err)
+			}
+			if s2.Key() != snap.Key || s2.SessionID() != tc.wantID {
+				t.Fatalf("resumed key=%q id=%q, want key=%q id=%q", s2.Key(), s2.SessionID(), snap.Key, tc.wantID)
+			}
+			msgs, _, _ := m2.Messages(snap.Key)
+			if len(msgs) != 2 || msgs[1].Text != "echo:hello" {
+				t.Fatalf("preserved local history = %+v", msgs)
+			}
+			if err := s2.Send("after resume"); err != nil {
+				t.Fatalf("Send after resume: %v", err)
+			}
+			waitForState(t, s2, "done")
+			msgs2, _, _ := m2.Messages(snap.Key)
+			if len(msgs2) != 4 || msgs2[3].Text != "echo:after resume" {
+				t.Fatalf("messages after resume = %+v", msgs2)
+			}
+		})
+	}
+
+	// Stopping a dormant session without spawning removes history and hides it from List().
+	t.Run("stop_dormant", func(t *testing.T) {
+		t.Setenv("HOME", t.TempDir())
+		t.Setenv(helperEnv, "1")
+		var mu sync.Mutex
+		spawns := 0
+		providers := makeCountingProviders(false, &spawns, &mu)
+		m1 := NewManagerWithProviders(providers, nil, nil)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		snap, err := m1.Create(ctx, "fake", t.TempDir(), false, "")
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		s1, _ := m1.Get(snap.Key)
+		_ = s1.Send("bye")
+		waitForState(t, s1, "done")
+		m1.Shutdown()
+
+		spawnsBefore := spawns
+		m2 := NewManagerWithProviders(providers, nil, nil)
+		t.Cleanup(m2.Shutdown)
+		if err := m2.Stop(snap.Key); err != nil {
+			t.Fatalf("Stop dormant: %v", err)
+		}
+		if spawns != spawnsBefore {
+			t.Fatalf("Stop dormant spawned %d processes", spawns-spawnsBefore)
+		}
+		if len(m2.List()) != 0 {
+			t.Fatalf("List after dormant Stop = %+v", m2.List())
+		}
+		if err := m2.Stop(snap.Key); err != ErrNotFound {
+			t.Fatalf("second Stop dormant = %v, want ErrNotFound", err)
+		}
+	})
+}
+
+func TestTakeDeltaIncrementalTail(t *testing.T) {
+	m := newTestManager(t, false, nil, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	snap, err := m.Create(ctx, "fake", t.TempDir(), false, "")
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	sess, _ := m.Get(snap.Key)
+	if err := sess.Send("first"); err != nil {
+		t.Fatalf("Send(first): %v", err)
+	}
+	waitForState(t, sess, "done")
+	d1 := sess.TakeDelta()
+	if d1 == nil || d1.BaseRev != 0 || d1.From != 0 || len(d1.Messages) != 2 {
+		t.Fatalf("first delta = %+v", d1)
+	}
+	if sess.TakeDelta() != nil {
+		t.Fatal("expected nil delta immediately after TakeDelta")
+	}
+	if err := sess.Send("second"); err != nil {
+		t.Fatalf("Send(second): %v", err)
+	}
+	waitForState(t, sess, "done")
+	d2 := sess.TakeDelta()
+	if d2 == nil || d2.BaseRev != d1.Size || d2.From != 2 || d2.Total != 4 || len(d2.Messages) != 2 || d2.Messages[1].Text != "echo:second" {
+		t.Fatalf("second delta = %+v (d1.Size=%d)", d2, d1.Size)
 	}
 }

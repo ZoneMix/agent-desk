@@ -46,10 +46,19 @@ func (s *Server) resolveAgentTodoChat(q todoRequest) (string, error) {
 	}
 	if want := cleanDir(q.Cwd); want != "" {
 		if m := s.engine.acpManager(); m != nil {
+			var fallback string
 			for _, snap := range m.List() {
 				if cleanDir(snap.Cwd) == want {
-					return snap.Key, nil
+					if !snap.Dormant {
+						return snap.Key, nil
+					}
+					if fallback == "" {
+						fallback = snap.Key
+					}
 				}
+			}
+			if fallback != "" {
+				return fallback, nil
 			}
 		}
 		return "", fail(http.StatusNotFound, "no live ACP chat in this folder")

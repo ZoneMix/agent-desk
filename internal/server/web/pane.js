@@ -357,6 +357,18 @@ export function createPane(host, opts = {}) {
   }
   scroller.addEventListener('scroll', () => { if (moreHistory && !loadingEarlier && scroller.scrollTop < EARLIER_PX) loadEarlier(); }, { passive: true });
 
+  function applyDelta(d) {
+    if (!d || d.key !== key) return false;
+    if (size === d.size) return true;
+    if (size !== d.baseRev || typeof d.from !== 'number' || d.from < 0 || d.from > messages.length) {
+      return false;
+    }
+    messages = [...messages.slice(0, d.from), ...(d.messages ?? [])];
+    size = d.size;
+    renderList();
+    return true;
+  }
+
   async function loadMessages(force) {
     const c = chat();
     if (!key || (!force && c && c.size === size)) return;
@@ -522,7 +534,7 @@ export function createPane(host, opts = {}) {
     attach: (image) => attachments.addUploaded(image),
     // Re-attaching a pane resets its scroll; show the latest again.
     scrollToEnd: () => { scroller.scrollTop = scroller.scrollHeight; },
-    chatChanged: (k) => { if (k === key) loadMessages(true); },
+    chatChanged: (k, delta) => { if (k === key && !applyDelta(delta)) loadMessages(true); },
     focus: () => input.focus(),
     setActive: (on) => root.classList.toggle('active', on),
     destroy: () => {

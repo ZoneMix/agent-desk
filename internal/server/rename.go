@@ -16,7 +16,7 @@ func (s *Server) rename(_ *http.Request, q request) (any, error) {
 	acpExists := false
 	if isACPKey(q.Key) {
 		if m := e.acpManager(); m != nil {
-			_, acpExists = m.Get(q.Key)
+			_, acpExists = m.Snapshot(q.Key)
 		}
 	}
 	e.mu.Lock()

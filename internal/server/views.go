@@ -43,6 +43,7 @@ type ChatView struct {
 	Tasks        int               `json:"tasks,omitempty"`      // background shells, monitors and workflows running now
 	Requests       *reqCounts         `json:"requests,omitempty"`   // the person's requests and their progress
 	Transport      string             `json:"transport,omitempty"`
+	Dormant        bool               `json:"dormant,omitempty"`
 	WorktreeBranch string             `json:"worktreeBranch,omitempty"`
 	ConfigOptions  []acp.ConfigOption `json:"configOptions,omitempty"`
 }

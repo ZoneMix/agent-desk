@@ -84,8 +84,12 @@ func (s *Server) queueAdd(r *http.Request, q queueRequest) (any, error) {
 	}
 	var target *agents.Agent
 	if isACPKey(q.Key) {
-		if _, err := s.acpSession(q.Key); err != nil {
-			return nil, err
+		m := s.engine.acpManager()
+		if m == nil {
+			return nil, fail(http.StatusNotFound, "that agent is not running any more")
+		}
+		if _, ok := m.Snapshot(q.Key); !ok {
+			return nil, fail(http.StatusNotFound, "that agent is not running any more")
 		}
 	} else {
 		a, running := s.engine.Agent(q.Key)

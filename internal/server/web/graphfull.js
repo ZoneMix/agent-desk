@@ -146,6 +146,6 @@ export function createFullScreen(opts) {
         p.pill.textContent = s.label;
       }
     },
-    chatChanged: (key) => panels.forEach((p) => p.pane.chatChanged(key)),
+    chatChanged: (key, delta) => panels.forEach((p) => p.pane.chatChanged(key, delta)),
   };
 }

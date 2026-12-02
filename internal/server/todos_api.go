@@ -104,7 +104,7 @@ func (s *Server) chatOf(key, chat string) (string, error) {
 			return "", fail(http.StatusBadRequest, "bad chat key")
 		}
 		if m := s.engine.acpManager(); m != nil {
-			if _, ok := m.Get(key); ok {
+			if _, ok := m.Snapshot(key); ok {
 				return key, nil
 			}
 		}
@@ -184,7 +184,7 @@ func (s *Server) todoProject(r *http.Request, _ todoRequest) (any, error) {
 		e.mu.Unlock()
 		if v.Live == "" && isACPKey(c.Key) {
 			if m := e.acpManager(); m != nil {
-				if _, ok := m.Get(c.Key); ok {
+				if _, ok := m.Snapshot(c.Key); ok {
 					v.Live = c.Key
 				}
 			}

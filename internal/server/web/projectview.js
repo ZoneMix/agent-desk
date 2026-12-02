@@ -301,7 +301,7 @@ export function createProjectView(host) {
     id: () => projectId,
     threadId: () => threads.openId(),
     graphRoute: () => graph.route(),
-    chatChanged: (key) => { orch?.chatChanged(key); threads.chatChanged(key); graph.chatChanged(key); },
+    chatChanged: (key, delta) => { orch?.chatChanged(key, delta); threads.chatChanged(key, delta); graph.chatChanged(key, delta); },
     // After the panel's width settles, so the scroll lands at the real end.
     attached: () => requestAnimationFrame(() => { orch?.scrollToEnd(); threads.pane()?.scrollToEnd(); }),
     // Out of sight: stop polling terminals, hide the browser.

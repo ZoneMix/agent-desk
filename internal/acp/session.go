@@ -43,6 +43,18 @@ type Snapshot struct {
 	Modes          *ModesState    `json:"modes,omitempty"`
 	Commands       []store.Slash  `json:"commands,omitempty"`
 	Error          string         `json:"error,omitempty"`
+	Dormant        bool           `json:"dormant,omitempty"`
+}
+
+// MessageDelta describes the modified tail of a session's messages since the
+// previous TakeDelta call, enabling incremental SSE updates without full reloads.
+type MessageDelta struct {
+	Key      string
+	BaseRev  int64
+	Size     int64
+	From     int
+	Total    int
+	Messages []transcript.Message
 }
 
 type toolPos struct{ msgIdx, toolIdx int }
@@ -70,6 +82,9 @@ type Session struct {
 	createdAt, lastActivity time.Time
 	messages                []transcript.Message
 	revision                int64
+	dirtyFrom               int
+	dirtyBaseRev            int64
+	savedRev                int64
 	toolIndex               map[string]toolPos
 	configOptions           []ConfigOption
 	models                  *ModelsState
@@ -93,7 +108,7 @@ func newSession(agent, cwd string, bypass bool, worktreeBranch string, onChange 
 		agent: agent, cwd: cwd, bypass: bypass, worktreeBranch: worktreeBranch,
 		onChange: onChange, onExit: onExit, ctx: ctx, cancel: cancel,
 		state: "idle", mode: mode, createdAt: now, lastActivity: now,
-		toolIndex: map[string]toolPos{},
+		dirtyFrom: -1, toolIndex: map[string]toolPos{},
 	}
 }
 
@@ -104,9 +119,19 @@ func (s *Session) setClient(c *Client) {
 }
 
 func (s *Session) attachNewSession(res NewSessionResult) Snapshot {
+	return s.attachSession("", res)
+}
+
+func (s *Session) attachSession(stableKey string, res NewSessionResult) Snapshot {
 	s.mu.Lock()
-	s.sessionID = res.SessionID
-	s.key = "acp:" + res.SessionID
+	if res.SessionID != "" {
+		s.sessionID = res.SessionID
+	}
+	if stableKey != "" {
+		s.key = stableKey
+	} else if s.key == "" && s.sessionID != "" {
+		s.key = "acp:" + s.sessionID
+	}
 	if res.Models != nil {
 		s.models = cloneModels(res.Models)
 		if s.model == "" {
@@ -119,7 +144,7 @@ func (s *Session) attachNewSession(res NewSessionResult) Snapshot {
 			s.mode = modeFromACP(res.Modes.CurrentModeID)
 		}
 	}
-	if len(res.ConfigOptions) > 0 && len(s.configOptions) == 0 {
+	if len(res.ConfigOptions) > 0 {
 		s.configOptions = cloneConfigOptions(res.ConfigOptions)
 	}
 	s.syncFromConfigLocked()
@@ -130,6 +155,135 @@ func (s *Session) attachNewSession(res NewSessionResult) Snapshot {
 	snap := s.snapshotLocked()
 	s.mu.Unlock()
 	return snap
+}
+
+func (s *Session) restoreRecordMeta(rec SessionRecord) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessionID = rec.SessionID
+	if rec.Title != "" && s.title == "" {
+		s.title = rec.Title
+	}
+	if rec.Model != "" && s.model == "" {
+		s.model = rec.Model
+	}
+	if rec.Effort != "" && s.effort == "" {
+		s.effort = rec.Effort
+	}
+	if rec.Mode != "" && s.mode == "" {
+		s.mode = rec.Mode
+	}
+	if len(rec.ConfigOptions) > 0 && len(s.configOptions) == 0 {
+		s.configOptions = cloneConfigOptions(rec.ConfigOptions)
+	}
+	if rec.Models != nil && s.models == nil {
+		s.models = cloneModels(rec.Models)
+	}
+	if rec.Modes != nil && s.modes == nil {
+		s.modes = cloneModes(rec.Modes)
+	}
+	if t, err := time.Parse(time.RFC3339, rec.CreatedAt); err == nil && !t.IsZero() {
+		s.createdAt = t
+	}
+}
+
+func (s *Session) clearReplayedMessages() {
+	s.mu.Lock()
+	s.messages = nil
+	s.revision = 0
+	s.dirtyFrom = -1
+	s.toolIndex = map[string]toolPos{}
+	s.mu.Unlock()
+}
+
+func (s *Session) finalizeResumeHistory(saved []transcript.Message, savedRev int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.messages) == 0 && len(saved) > 0 {
+		s.messages = cloneMessages(saved)
+		s.revision = savedRev
+		s.savedRev = savedRev
+		s.rebuildToolIndexLocked()
+	} else if len(s.messages) > 0 {
+		if s.revision <= savedRev {
+			s.revision = savedRev + 1
+		}
+		s.savedRev = 0
+	} else {
+		s.revision = savedRev
+		s.savedRev = savedRev
+	}
+	s.dirtyFrom = -1
+}
+
+func (s *Session) rebuildToolIndexLocked() {
+	s.toolIndex = map[string]toolPos{}
+	for i, m := range s.messages {
+		if m.Kind != transcript.KindTool {
+			continue
+		}
+		for j, t := range m.Tools {
+			if t.ID != "" {
+				s.toolIndex[t.ID] = toolPos{msgIdx: i, toolIdx: j}
+			}
+		}
+	}
+}
+
+func (s *Session) isClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
+}
+
+// TakeDelta returns and clears the modified message tail since the last call.
+func (s *Session) TakeDelta() *MessageDelta {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dirtyFrom < 0 || s.dirtyFrom > len(s.messages) {
+		s.dirtyFrom = -1
+		return nil
+	}
+	d := MessageDelta{
+		Key:      s.key,
+		BaseRev:  s.dirtyBaseRev,
+		Size:     s.revision,
+		From:     s.dirtyFrom,
+		Total:    len(s.messages),
+		Messages: cloneMessages(s.messages[s.dirtyFrom:]),
+	}
+	s.dirtyFrom = -1
+	return &d
+}
+
+func (s *Session) pendingHistorySave() (HistoryFile, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.revision == s.savedRev {
+		return HistoryFile{}, false
+	}
+	return HistoryFile{
+		SessionID: s.sessionID,
+		Revision:  s.revision,
+		Messages:  cloneMessages(s.messages),
+	}, true
+}
+
+func (s *Session) markHistorySaved(rev int64) {
+	s.mu.Lock()
+	if rev > s.savedRev {
+		s.savedRev = rev
+	}
+	s.mu.Unlock()
+}
+
+func (s *Session) markDirtyLocked(idx int) {
+	if s.dirtyFrom < 0 {
+		s.dirtyFrom = idx
+		s.dirtyBaseRev = s.revision
+	} else if idx < s.dirtyFrom {
+		s.dirtyFrom = idx
+	}
 }
 
 func (s *Session) Key() string       { s.mu.Lock(); defer s.mu.Unlock(); return s.key }
@@ -181,6 +335,7 @@ func (s *Session) Send(text string) error {
 		return errors.New("acp session is already busy")
 	}
 	now := time.Now().UTC()
+	s.markDirtyLocked(len(s.messages))
 	s.messages = append(s.messages, transcript.Message{Kind: transcript.KindUser, Text: text, TS: now.Format(time.RFC3339Nano)})
 	s.revision++
 	s.lastActivity = now
@@ -432,6 +587,11 @@ func (s *Session) applyUpdate(u SessionUpdate) {
 
 	s.mu.Lock()
 	switch u.SessionUpdate {
+	case UpdateUserMessageChunk:
+		if text := parseChunkText(u.Content); text != "" {
+			s.appendChunkLocked(transcript.KindUser, text, ts)
+			changed = true
+		}
 	case UpdateAgentThoughtChunk:
 		if text := parseChunkText(u.Content); text != "" {
 			s.appendChunkLocked(transcript.KindThinking, text, ts)
@@ -495,9 +655,11 @@ func (s *Session) applyMetaUpdateLocked(u SessionUpdate) bool {
 
 func (s *Session) appendChunkLocked(kind, text, ts string) {
 	if n := len(s.messages); n > 0 && s.messages[n-1].Kind == kind {
+		s.markDirtyLocked(n - 1)
 		s.messages[n-1].Text += text
 		s.messages[n-1].TS = ts
 	} else {
+		s.markDirtyLocked(n)
 		s.messages = append(s.messages, transcript.Message{Kind: kind, Text: text, TS: ts})
 	}
 	s.revision++
@@ -506,6 +668,7 @@ func (s *Session) appendChunkLocked(kind, text, ts string) {
 func (s *Session) upsertToolLocked(u SessionUpdate, ts string) {
 	if u.ToolCallID != "" {
 		if pos, ok := s.toolIndex[u.ToolCallID]; ok && pos.msgIdx < len(s.messages) && pos.toolIdx < len(s.messages[pos.msgIdx].Tools) {
+			s.markDirtyLocked(pos.msgIdx)
 			mergeTool(&s.messages[pos.msgIdx].Tools[pos.toolIdx], u)
 			s.messages[pos.msgIdx].TS = ts
 			s.revision++
@@ -519,10 +682,12 @@ func (s *Session) upsertToolLocked(u SessionUpdate, ts string) {
 	}
 	var pos toolPos
 	if n := len(s.messages); n > 0 && s.messages[n-1].Kind == transcript.KindTool {
+		s.markDirtyLocked(n - 1)
 		s.messages[n-1].Tools = append(s.messages[n-1].Tools, tool)
 		s.messages[n-1].TS = ts
 		pos = toolPos{n - 1, len(s.messages[n-1].Tools) - 1}
 	} else {
+		s.markDirtyLocked(n)
 		s.messages = append(s.messages, transcript.Message{Kind: transcript.KindTool, Tools: []transcript.Tool{tool}, TS: ts})
 		pos = toolPos{len(s.messages) - 1, 0}
 	}
