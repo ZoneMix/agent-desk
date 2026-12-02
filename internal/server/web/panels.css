@@ -147,3 +147,24 @@
 .dv-line.ctx { color: var(--muted); }
 .dv-note { margin: 0; padding: 8px 10px; color: var(--muted); font-size: 12px; }
 .dv-trunc { border: 1px dashed var(--border-strong); border-radius: 8px; background: var(--side); text-align: center; }
+.dv-ahead { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); background: var(--accent-soft); color: var(--accent); font-variant-numeric: tabular-nums; }
+.dv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 12px; border-bottom: 1px solid var(--border); background: var(--bg); }
+.dv-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 26px; padding: 0 9px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--raised); color: var(--text); font-size: 12px; font-weight: 500; transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.dv-btn:hover:not(:disabled) { background: var(--hover); border-color: var(--muted); }
+.dv-btn.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.dv-btn:disabled { opacity: 1; background: var(--surface); border-color: var(--border); color: var(--faint); cursor: not-allowed; }
+.dv-btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.dv-btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, #000); border-color: color-mix(in srgb, var(--accent) 88%, #000); }
+.dv-btn-danger { color: var(--danger); }
+.dv-btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 12%, transparent); border-color: var(--danger); }
+.dv-btn-danger-solid { background: var(--danger); border-color: var(--danger); color: #fff; }
+.dv-btn-danger-solid:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 88%, #000); border-color: color-mix(in srgb, var(--danger) 88%, #000); }
+.dv-form-slot { flex: none; padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--side); }
+.dv-form { display: grid; gap: 8px; }
+.dv-input { width: 100%; border: 1px solid var(--border-strong); border-radius: 6px; padding: 6px 8px; background: var(--bg); color: var(--text); font-size: 12.5px; outline: none; transition: border-color var(--dur-fast) var(--ease-out); }
+.dv-input:focus { border-color: var(--accent); }
+.dv-textarea { resize: vertical; min-height: 52px; font-family: inherit; }
+.dv-form-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.dv-check { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: 12px; cursor: pointer; }
+.dv-check input { margin: 0; accent-color: var(--accent); }
+.dv-form-row { display: flex; align-items: center; gap: 6px; }

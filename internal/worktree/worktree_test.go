@@ -440,3 +440,130 @@ func assertHasOps(t *testing.T, lines []DiffLine, wantOps ...string) {
 		}
 	}
 }
+
+func TestCommitMergeConflictAndSafeRemove(t *testing.T) {
+	setupTestHome(t)
+	repoDir := initTestRepo(t, "lifecycle", true)
+
+	info, err := Create(repoDir, "feature")
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { _ = Remove(info.Path) })
+
+	// Clean worktree refuses commit.
+	if _, err := Commit(info.Path, "empty"); err == nil {
+		t.Fatal("expected Commit error on clean tree")
+	}
+
+	// Dirty worktree refuses SafeRemove(force=false) and Merge.
+	writeTestFile(t, filepath.Join(info.Path, "feature.txt"), "new feature\n")
+	if err := SafeRemove(info.Path, false); err == nil {
+		t.Fatal("expected SafeRemove(force=false) error on dirty worktree")
+	}
+	if _, err := Merge(info.Path, "", false); err == nil {
+		t.Fatal("expected Merge error on dirty worktree")
+	}
+
+	// Commit succeeds and increments Ahead while clearing Dirty.
+	res, err := Commit(info.Path, "feat: add feature file")
+	if err != nil {
+		t.Fatalf("Commit: %v", err)
+	}
+	if res.SHA == "" || res.ShortSHA == "" || res.Branch != info.Branch || res.Summary != "feat: add feature file" {
+		t.Fatalf("unexpected CommitResult: %+v", res)
+	}
+	snap, err := Diff(info.Path)
+	if err != nil {
+		t.Fatalf("Diff after commit: %v", err)
+	}
+	if snap.Dirty || snap.Ahead != 1 || snap.BaseBranch != "main" {
+		t.Fatalf("post-commit Snapshot = dirty:%v ahead:%d base:%q", snap.Dirty, snap.Ahead, snap.BaseBranch)
+	}
+
+	// Merge into main with removeAfter=true succeeds and cleans up worktree + branch.
+	mres, err := Merge(info.Path, "", true)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if mres.MergedBranch != info.Branch || mres.TargetBranch != "main" || !mres.Removed || mres.SHA == "" {
+		t.Fatalf("unexpected MergeResult: %+v", mres)
+	}
+	if _, err := os.Stat(info.Path); !os.IsNotExist(err) {
+		t.Fatalf("worktree still exists after merge+remove: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repoDir, "feature.txt")); err != nil {
+		t.Fatalf("merged file missing from main repo: %v", err)
+	}
+
+	// Conflict test: conflicting edits on main and worktree must abort cleanly.
+	conflictInfo, err := Create(repoDir, "conflict")
+	if err != nil {
+		t.Fatalf("Create conflict: %v", err)
+	}
+	t.Cleanup(func() { _ = Remove(conflictInfo.Path) })
+
+	writeTestFile(t, filepath.Join(repoDir, "readme.txt"), "main-side change\n")
+	runTestGit(t, repoDir, "add", "readme.txt")
+	runTestGit(t, repoDir, "commit", "-m", "main edit")
+
+	writeTestFile(t, filepath.Join(conflictInfo.Path, "readme.txt"), "worktree-side change\n")
+	if _, err := Commit(conflictInfo.Path, "worktree edit"); err != nil {
+		t.Fatalf("Commit conflict: %v", err)
+	}
+	if _, err := Merge(conflictInfo.Path, "main", false); err == nil {
+		t.Fatal("expected merge conflict error")
+	}
+	// Main repo must be clean (merge aborted, not left in MERGE_HEAD state).
+	mainDirty, err := isDirty(repoDir)
+	if err != nil || mainDirty {
+		t.Fatalf("main repo left dirty after conflict abort: dirty=%v err=%v", mainDirty, err)
+	}
+
+	// Force SafeRemove removes dirty worktree and deletes agentdesk/* branch.
+	writeTestFile(t, filepath.Join(conflictInfo.Path, "scratch.txt"), "discard me\n")
+	if err := SafeRemove(conflictInfo.Path, true); err != nil {
+		t.Fatalf("SafeRemove(force=true): %v", err)
+	}
+	if _, err := os.Stat(conflictInfo.Path); !os.IsNotExist(err) {
+		t.Fatalf("worktree still exists after force SafeRemove: %v", err)
+	}
+}
+
+func TestOpenPRWithFakeGHAndBareRemote(t *testing.T) {
+	setupTestHome(t)
+	bare := filepath.Join(t.TempDir(), "origin.git")
+	runTestGit(t, t.TempDir(), "init", "--bare", bare)
+
+	repoDir := initTestRepo(t, "pr-repo", true)
+	runTestGit(t, repoDir, "remote", "add", "origin", bare)
+	runTestGit(t, repoDir, "push", "-u", "origin", "main")
+
+	info, err := Create(repoDir, "pr-branch")
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { _ = Remove(info.Path) })
+
+	writeTestFile(t, filepath.Join(info.Path, "pr.txt"), "pull request change\n")
+	if _, err := Commit(info.Path, "feat: pr change"); err != nil {
+		t.Fatalf("Commit: %v", err)
+	}
+
+	fakeGH := filepath.Join(t.TempDir(), "gh")
+	script := "#!/bin/sh\necho 'https://github.com/example/repo/pull/42'\n"
+	if err := os.WriteFile(fakeGH, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	prev := ghBin
+	ghBin = fakeGH
+	t.Cleanup(func() { ghBin = prev })
+
+	pr, err := OpenPR(info.Path, "Add PR change", "Body text", "")
+	if err != nil {
+		t.Fatalf("OpenPR: %v", err)
+	}
+	if pr.URL != "https://github.com/example/repo/pull/42" || pr.Branch != info.Branch || pr.BaseBranch != "main" {
+		t.Fatalf("unexpected PRResult: %+v", pr)
+	}
+}

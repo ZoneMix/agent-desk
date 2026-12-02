@@ -54,6 +54,11 @@ type request struct {
 	Transport string        `json:"transport"`
 	Worktree  bool          `json:"worktree"`
 	Label     string        `json:"label"`
+	Target    string        `json:"target"`
+	Body      string        `json:"body"`
+	Base      string        `json:"base"`
+	Force     bool          `json:"force"`
+	Remove    bool          `json:"remove"`
 }
 
 type httpError struct {
@@ -86,9 +91,13 @@ func (s *Server) routes() map[string]func(*http.Request, request) (any, error) {
 
 func (s *Server) baseRoutes() map[string]func(*http.Request, request) (any, error) {
 	return map[string]func(*http.Request, request) (any, error){
-		"GET /api/messages":     s.messages,
-		"GET /api/diff":         s.diffFor,
-		"GET /api/slash":        s.slash,
+		"GET /api/messages":         s.messages,
+		"GET /api/diff":             s.diffFor,
+		"POST /api/worktree/commit": s.worktreeCommit,
+		"POST /api/worktree/merge":  s.worktreeMerge,
+		"POST /api/worktree/pr":     s.worktreePR,
+		"POST /api/worktree/remove": s.worktreeRemove,
+		"GET /api/slash":            s.slash,
 		"GET /api/usage":        s.usage,
 		"GET /api/context":      s.contextUse,
 		"POST /api/bypass":      s.bypass,

@@ -57,6 +57,9 @@ type Snapshot struct {
 	IsWorktree bool       `json:"isWorktree"`
 	RepoRoot   string     `json:"repoRoot,omitempty"`
 	Branch     string     `json:"branch,omitempty"`
+	BaseBranch string     `json:"baseBranch,omitempty"`
+	Ahead      int        `json:"ahead,omitempty"`
+	Dirty      bool       `json:"dirty"`
 	Files      []FileDiff `json:"files"`
 	TotalAdd   int        `json:"totalAdd"`
 	TotalDel   int        `json:"totalDel"`
@@ -155,11 +158,16 @@ func Diff(dir string) (Snapshot, error) {
 	}
 	repoRoot := evalOrClean(rawRoot)
 
+	isWT := detectWorktree(repoRoot)
+	branch := currentBranch(repoRoot)
+	baseBranch := detectBaseBranch(repoRoot, isWT)
 	snap := Snapshot{
 		IsRepo:     true,
-		IsWorktree: detectWorktree(repoRoot),
+		IsWorktree: isWT,
 		RepoRoot:   repoRoot,
-		Branch:     currentBranch(repoRoot),
+		Branch:     branch,
+		BaseBranch: baseBranch,
+		Ahead:      commitsAhead(repoRoot, baseBranch, branch),
 		Files:      []FileDiff{},
 	}
 
@@ -168,6 +176,7 @@ func Diff(dir string) (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("git status: %w", err)
 	}
 	entries := parseStatusZ(statusRaw)
+	snap.Dirty = len(entries) > 0
 	if len(entries) == 0 {
 		return snap, nil
 	}

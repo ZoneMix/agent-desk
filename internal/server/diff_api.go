@@ -1,11 +1,14 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
 	"agentdesk/internal/worktree"
 )
+
+const worktreeAppOnly = "git worktree actions are allowed only from the Agent Desk app"
 
 func (e *Engine) projectDir(id string) (string, bool) {
 	e.mu.Lock()
@@ -90,4 +93,82 @@ func (s *Server) diffFor(r *http.Request, _ request) (any, error) {
 		return nil, fail(http.StatusInternalServerError, err.Error())
 	}
 	return snap, nil
+}
+
+func (s *Server) worktreeDir(key string) (string, error) {
+	k := strings.TrimSpace(key)
+	if k == "" {
+		return "", fail(http.StatusBadRequest, "key is required")
+	}
+	dir, ok := s.engine.diffDirForKey(k)
+	if !ok {
+		return "", fail(http.StatusNotFound, "no such chat")
+	}
+	return dir, nil
+}
+
+func (s *Server) worktreeCommit(r *http.Request, q request) (any, error) {
+	if s.bearer(r) {
+		return nil, fail(http.StatusForbidden, worktreeAppOnly)
+	}
+	dir, err := s.worktreeDir(q.Key)
+	if err != nil {
+		return nil, err
+	}
+	res, err := worktree.Commit(dir, q.Message)
+	if err != nil {
+		return nil, fail(http.StatusConflict, err.Error())
+	}
+	logAction(r, "committed", q.Key, res.ShortSHA+" "+res.Summary)
+	return res, nil
+}
+
+func (s *Server) worktreeMerge(r *http.Request, q request) (any, error) {
+	if s.bearer(r) {
+		return nil, fail(http.StatusForbidden, worktreeAppOnly)
+	}
+	dir, err := s.worktreeDir(q.Key)
+	if err != nil {
+		return nil, err
+	}
+	res, err := worktree.Merge(dir, q.Target, q.Remove)
+	if err != nil {
+		return nil, fail(http.StatusConflict, err.Error())
+	}
+	logAction(r, "merged worktree", q.Key, res.MergedBranch+" -> "+res.TargetBranch)
+	return res, nil
+}
+
+func (s *Server) worktreePR(r *http.Request, q request) (any, error) {
+	if s.bearer(r) {
+		return nil, fail(http.StatusForbidden, worktreeAppOnly)
+	}
+	dir, err := s.worktreeDir(q.Key)
+	if err != nil {
+		return nil, err
+	}
+	res, err := worktree.OpenPR(dir, q.Title, q.Body, q.Base)
+	if err != nil {
+		return nil, fail(http.StatusConflict, err.Error())
+	}
+	logAction(r, "opened PR", q.Key, res.URL)
+	return res, nil
+}
+
+func (s *Server) worktreeRemove(r *http.Request, q request) (any, error) {
+	if s.bearer(r) {
+		return nil, fail(http.StatusForbidden, worktreeAppOnly)
+	}
+	dir, err := s.worktreeDir(q.Key)
+	if err != nil {
+		return nil, err
+	}
+	if err := worktree.SafeRemove(dir, q.Force); err != nil {
+		if errors.Is(err, worktree.ErrDirtyWorktree) {
+			return nil, fail(http.StatusConflict, err.Error())
+		}
+		return nil, fail(http.StatusConflict, err.Error())
+	}
+	logAction(r, "removed worktree", q.Key, dir)
+	return map[string]bool{"ok": true}, nil
 }

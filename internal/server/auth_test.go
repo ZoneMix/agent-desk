@@ -122,6 +122,10 @@ func TestBearerRefusals(t *testing.T) {
 		{"/api/projects/memory/note", map[string]any{"project": "none", "text": "x"}},
 		{"/api/projects/adopt", map[string]any{"project": "none", "key": "agent:block:none"}},
 		{"/api/threads/detach", map[string]any{"project": "none", "thread": "none"}},
+		{"/api/worktree/commit", map[string]any{"key": "agent:block:none", "message": "test"}},
+		{"/api/worktree/merge", map[string]any{"key": "agent:block:none"}},
+		{"/api/worktree/pr", map[string]any{"key": "agent:block:none", "title": "PR"}},
+		{"/api/worktree/remove", map[string]any{"key": "agent:block:none"}},
 	}
 	for _, c := range cases {
 		t.Run(c.path, func(t *testing.T) {

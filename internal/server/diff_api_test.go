@@ -120,3 +120,56 @@ func TestNewThreadWorktreeLaunchesInWorktreeDir(t *testing.T) {
 		t.Fatalf("expected thread launch in worktree dir %q, calls:\n%s", thDir, env.calls())
 	}
 }
+
+func TestWorktreeLifecycleHTTP(t *testing.T) {
+	env := newTestEnv(t)
+	wireFakeACP(t, env)
+
+	repo := filepath.Join(env.home, "wt-repo")
+	initGitRepo(t, repo)
+
+	status, created := env.call("POST", "/api/new", cookieCred, map[string]any{
+		"agent": "agy", "dir": repo, "transport": "acp", "worktree": true, "label": "ship-it",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("new ACP worktree: %d %v", status, created)
+	}
+	key := created["key"].(string)
+	sess, _ := env.eng.acpManager().Get(key)
+	wtDir := sess.Cwd()
+
+	// Modify a file inside the worktree.
+	if err := os.WriteFile(filepath.Join(wtDir, "added.txt"), []byte("worktree line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Dirty worktree refuses non-force remove with 409.
+	if st, _ := env.call("POST", "/api/worktree/remove", cookieCred, map[string]any{"key": key, "force": false}); st != http.StatusConflict {
+		t.Fatalf("dirty remove: %d, want 409", st)
+	}
+
+	// Commit via HTTP endpoint.
+	st, commitBody := env.call("POST", "/api/worktree/commit", cookieCred, map[string]any{
+		"key": key, "message": "feat: add worktree file",
+	})
+	if st != http.StatusOK || commitBody["shortSha"] == "" {
+		t.Fatalf("POST /api/worktree/commit: %d %v", st, commitBody)
+	}
+
+	// Diff reports ahead=1, dirty=false, baseBranch=main.
+	st, diffBody := env.call("GET", "/api/diff?key="+url.QueryEscape(key), cookieCred, nil)
+	if st != http.StatusOK || diffBody["dirty"] != false || diffBody["ahead"] != 1.0 || diffBody["baseBranch"] != "main" {
+		t.Fatalf("GET /api/diff after commit: %d %v", st, diffBody)
+	}
+
+	// Merge + remove cleans up the worktree and merges into main.
+	st, mergeBody := env.call("POST", "/api/worktree/merge", cookieCred, map[string]any{
+		"key": key, "remove": true,
+	})
+	if st != http.StatusOK || mergeBody["removed"] != true || mergeBody["targetBranch"] != "main" {
+		t.Fatalf("POST /api/worktree/merge: %d %v", st, mergeBody)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "added.txt")); err != nil {
+		t.Fatalf("merged file missing from repo: %v", err)
+	}
+}
