@@ -37,4 +37,7 @@ if grep -rnE '/Users/[A-Za-z0-9._-]+/' cmd internal mac rex scripts README.md AG
   exit 1
 fi
 
+echo "==> suppression ratchet"
+bash scripts/suppression-ratchet.sh
+
 echo "All checks passed."

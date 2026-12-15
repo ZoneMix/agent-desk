@@ -1,0 +1,2 @@
+# suppression-ratchet baseline: path<TAB>count. Lower numbers are progress.
+scripts/doctor-apply.sh	1
