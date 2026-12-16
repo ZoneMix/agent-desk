@@ -64,6 +64,8 @@ type rexBridge struct {
 	addr          rexstream.Address
 	hasAddr       bool
 	c             *rexstream.Client
+	sc            *rexstream.Client // dedicated read-only stream client for raw VT WebSockets
+	scAttached    map[string]bool
 	lastFail      time.Time
 	attached      map[string]bool
 	sessions      map[string]string // session label -> session_id
@@ -71,17 +73,22 @@ type rexBridge struct {
 	owned         map[string]string // blockID -> sessionID
 	watchers      map[string]*blockWatcher
 	closing       map[string]chan struct{}
+	vtWatchers    map[string]*vtWatcher
+	vtClosing     map[string]chan struct{}
 	pendingDisown map[string]*time.Timer
 }
 
 func newRexBridge() *rexBridge {
 	return &rexBridge{
+		scAttached:    map[string]bool{},
 		attached:      map[string]bool{},
 		sessions:      map[string]string{},
 		inputs:        map[string]*blockInput{},
 		owned:         map[string]string{},
 		watchers:      map[string]*blockWatcher{},
 		closing:       map[string]chan struct{}{},
+		vtWatchers:    map[string]*vtWatcher{},
+		vtClosing:     map[string]chan struct{}{},
 		pendingDisown: map[string]*time.Timer{},
 	}
 }
@@ -104,17 +111,30 @@ func (b *rexBridge) Close() {
 		watchers = append(watchers, w)
 		delete(b.watchers, block)
 	}
+	vtWatchers := make([]*vtWatcher, 0, len(b.vtWatchers))
+	for block, w := range b.vtWatchers {
+		vtWatchers = append(vtWatchers, w)
+		delete(b.vtWatchers, block)
+	}
 	c := b.c
+	sc := b.sc
 	owned := make(map[string]string, len(b.owned))
 	for block, sid := range b.owned {
 		owned[block] = sid
 		delete(b.owned, block)
 	}
 	b.c = nil
+	b.sc = nil
 	b.mu.Unlock()
 
 	for _, w := range watchers {
 		w.stop()
+	}
+	for _, w := range vtWatchers {
+		w.stop()
+	}
+	if sc != nil {
+		_ = sc.Close()
 	}
 	if c != nil {
 		if len(owned) > 0 {

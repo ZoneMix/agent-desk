@@ -63,9 +63,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     var browsers: [String: BrowserPane] = [:] // one browser per chat key
     var browserOrder: [String] = [] // least recently shown first
     var browserSlot: BrowserSlot? // where the page shows a browser now, if anywhere
+    var terminals: [String: TerminalPane] = [:] // native SwiftTerm panes by slot id
+    var terminalSlots: [String: TerminalSlot] = [:]
     var token = ""
     let notifier = Notifier()
     let titleBarGlue = TitleBarGlue()
+    let terminalGlue = TerminalGlue()
     let pageLogGlue = PageLogGlue()
     private var lastWebCrash: Date?
     private var rapidWebCrashes = 0
@@ -87,6 +90,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        closeAllTerminals()
+    }
 
     func enginePath() -> String {
         if let bundled = Bundle.main.path(forResource: "agentdesk-server", ofType: nil) {
@@ -118,8 +125,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let config = WKWebViewConfiguration()
         // Persistent, so display settings (width, zoom, sidebar) survive a relaunch.
         config.websiteDataStore = .default()
+        terminalGlue.app = self
         config.userContentController.add(notifier, name: notifyHandlerName)
         config.userContentController.add(self, name: browserHandlerName)
+        config.userContentController.add(terminalGlue, name: terminalHandlerName)
         config.userContentController.add(titleBarGlue, name: titleBarHandlerName)
         config.userContentController.add(pageLogGlue, name: pageLogHandlerName)
         config.userContentController.addUserScript(
@@ -143,17 +152,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         window.setFrameAutosaveName("AgentDeskMain")
         if !window.setFrameUsingName("AgentDeskMain") { window.center() }
 
-        // The page fills the window; a chat's browser is laid over it where
-        // the page keeps its slot (see BrowserGlue.swift).
+        // Subtle native macOS vibrancy backdrop behind the window chrome; the page
+        // fills the window and native browser/terminal panes lay over their slots.
+        let backdrop = NSVisualEffectView()
+        backdrop.material = .underWindowBackground
+        backdrop.blendingMode = .behindWindow
+        backdrop.state = .followsWindowActiveState
+        backdrop.translatesAutoresizingMaskIntoConstraints = false
+
         let container = FlippedView()
         webView.translatesAutoresizingMaskIntoConstraints = false
         let strip = DragStrip()
         titleBarGlue.strip = strip
         titleBarGlue.webView = webView
         strip.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(backdrop)
         container.addSubview(webView)
         container.addSubview(strip)
         NSLayoutConstraint.activate([
+            backdrop.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            backdrop.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            backdrop.topAnchor.constraint(equalTo: container.topAnchor),
+            backdrop.bottomAnchor.constraint(equalTo: container.bottomAnchor),
             webView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             webView.topAnchor.constraint(equalTo: container.topAnchor),
@@ -306,6 +326,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         webView?.pageZoom = clamped
         tellPageZoom()
         placeBrowser() // at once; the page reports its new layout next
+        placeTerminals()
         UserDefaults.standard.set(Double(clamped), forKey: zoomKey)
     }
     // The page sizes its title bar row in window points (styles.css divides
@@ -345,6 +366,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         edit.addItem(withTitle: "Find Previous", action: #selector(findPrevious), keyEquivalent: "G")
         let view = NSMenu(title: "View")
         view.addItem(withTitle: "Show/Hide Sidebar", action: #selector(toggleSidebar), keyEquivalent: "s").keyEquivalentModifierMask = [.command, .control]
+        view.addItem(withTitle: "Show/Hide Rex Terminal", action: #selector(toggleRexPanel), keyEquivalent: "r").keyEquivalentModifierMask = [.command, .control]
+        view.addItem(withTitle: "Fit Terminal Width", action: #selector(fitActiveTerminals), keyEquivalent: "0").keyEquivalentModifierMask = [.command, .control]
         view.addItem(withTitle: "Show/Hide Browser", action: #selector(toggleBrowser), keyEquivalent: "b").keyEquivalentModifierMask = [.command, .control]
         view.addItem(withTitle: "Pick Element in Browser", action: #selector(pickInBrowser), keyEquivalent: "")
         view.addItem(withTitle: "Reload", action: #selector(reload), keyEquivalent: "r")
@@ -395,10 +418,36 @@ extension AppDelegate: NSWindowDelegate {
         }
     }
 
-    func windowDidResize(_ notification: Notification) { placeWindowButtons() }
-    func windowDidExitFullScreen(_ notification: Notification) { placeWindowButtons() }
-    func windowDidBecomeKey(_ notification: Notification) { placeWindowButtons() }
-    func windowDidResignKey(_ notification: Notification) { placeWindowButtons() }
+    func windowDidResize(_ notification: Notification) {
+        placeWindowButtons()
+        placeTerminals()
+    }
+    func windowDidExitFullScreen(_ notification: Notification) {
+        placeWindowButtons()
+        placeTerminals()
+    }
+    func windowDidBecomeKey(_ notification: Notification) {
+        placeWindowButtons()
+        reclaimActiveRexTerminals()
+        notifyWindowFocus(true)
+    }
+    func windowDidResignKey(_ notification: Notification) {
+        placeWindowButtons()
+        disownActiveRexTerminals()
+        notifyWindowFocus(false)
+    }
+    func windowDidChangeScreen(_ notification: Notification) {
+        placeWindowButtons()
+        placeBrowser()
+        placeTerminals()
+        notifyScreenChange()
+    }
+    func windowDidChangeBackingProperties(_ notification: Notification) {
+        placeWindowButtons()
+        placeBrowser()
+        placeTerminals()
+        notifyScreenChange()
+    }
 }
 
 @main

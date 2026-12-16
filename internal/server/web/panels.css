@@ -68,6 +68,9 @@
 .tv-size-btn:hover { background: var(--hover); border-color: var(--border-strong); color: var(--text); }
 .tv-size-btn.external { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--accent-soft); color: var(--accent); }
 .tv-size-btn.external:hover { border-color: var(--accent); color: var(--accent); }
+.tv-vt-host, .tv-native-slot { flex: 1; min-width: 0; min-height: 0; background: var(--tv-bg, var(--term-bg)); overflow: hidden; }
+.tv-vt-host { padding: 8px 10px; }
+.tv-vt-host canvas { display: block; }
 /* Drawn like Rex: a Nerd Font Mono keeps icons and powerline glyphs one cell
    wide, and rows are one font line tall so box-drawing lines meet. */
 .tv-grid { position: relative; font-family: "JetBrainsMono Nerd Font Mono", "JetBrainsMono NFM", "JetBrainsMonoNL Nerd Font Mono", "SF Mono", Menlo, monospace; font-size: var(--tv-font, 12.75px); letter-spacing: 0; white-space: pre; }

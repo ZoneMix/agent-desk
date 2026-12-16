@@ -40,7 +40,7 @@ func TestSourceHasNoBareTrigger(t *testing.T) {
 				return err
 			}
 			if d.IsDir() {
-				if d.Name() == "keyword" || d.Name() == "testdata" || d.Name() == "node_modules" {
+				if d.Name() == "keyword" || d.Name() == "testdata" || d.Name() == "node_modules" || d.Name() == ".build" || d.Name() == "vendor" {
 					return filepath.SkipDir
 				}
 				return nil

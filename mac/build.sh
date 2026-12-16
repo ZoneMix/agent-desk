@@ -1,6 +1,7 @@
 #!/bin/sh
-# Build "Agent Desk.app" into ~/Applications: the Swift window plus the Go
-# engine (agentdesk-server) inside it, signed ad hoc for this Mac.
+# Build "Agent Desk.app" into ~/Applications: the SwiftPM native window
+# (including SwiftTerm) plus the Go engine (agentdesk-server) inside it,
+# signed ad hoc for this Mac.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -9,7 +10,9 @@ BUILD="$ROOT/bin"
 
 mkdir -p "$BUILD"
 (cd "$ROOT" && go build -o "$BUILD/agentdesk-server" ./cmd/agentdesk-server)
-swiftc -O -o "$BUILD/AgentDesk" "$ROOT/mac/AgentDesk.swift" "$ROOT/mac/Diagnostics.swift" "$ROOT/mac/Notifications.swift" "$ROOT/mac/Browser.swift" "$ROOT/mac/BrowserGlue.swift" "$ROOT/mac/Picker.swift" -framework AppKit -framework WebKit -framework UserNotifications
+swift build --package-path "$ROOT/mac" -c release
+BIN_DIR=$(swift build --package-path "$ROOT/mac" -c release --show-bin-path)
+cp "$BIN_DIR/AgentDesk" "$BUILD/AgentDesk"
 
 # A running engine would keep serving the old page; stop it (the app or
 # `agentdesk-server ensure` starts the new one).

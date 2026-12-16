@@ -13,6 +13,8 @@ globalThis.getComputedStyle = () => ({
 });
 
 const { bytesFor, createSurface, fitSize, rowKey } = await import('../web/termsurface.js');
+const { buildGhosttyTheme } = await import('../web/termvt.js');
+const { hasNativeTerminal } = await import('../web/termnative.js');
 
 test('fitSize computes exact columns and rows with padding, margin, and clamping', () => {
   // Inner width = 826 - 24 - 2 = 800; 800 / 8 = 100 cols.
@@ -95,4 +97,18 @@ test('createSurface row-diffing preserves unchanged DOM nodes across frames', ()
   surface.draw({ cols: 20, rows: 1, cursor: { visible: false }, lines: [[{ t: 'back' }]] });
   assert.equal(surface.grid.children.length, 1);
   assert.equal(surface.grid.children[0].className, 'tv-row');
+});
+
+test('buildGhosttyTheme maps Rex bg, fg, and 16-color palette cleanly', () => {
+  const pal = Array.from({ length: 16 }, (_, i) => `rgb(${i}, ${i}, ${i})`);
+  const theme = buildGhosttyTheme({ bg: 'rgb(12, 14, 18)', fg: 'rgb(230, 232, 236)', palette: pal });
+  assert.equal(theme.background, 'rgb(12, 14, 18)');
+  assert.equal(theme.foreground, 'rgb(230, 232, 236)');
+  assert.equal(theme.cursor, 'rgb(230, 232, 236)');
+  assert.equal(theme.black, 'rgb(0, 0, 0)');
+  assert.equal(theme.brightWhite, 'rgb(15, 15, 15)');
+});
+
+test('hasNativeTerminal is false outside Mac WKWebView', () => {
+  assert.equal(hasNativeTerminal(), false);
 });

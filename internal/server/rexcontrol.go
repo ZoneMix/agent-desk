@@ -202,9 +202,10 @@ func (b *rexBridge) scheduleDisown(a agents.Agent) {
 	b.pendingDisown[a.BlockID] = time.AfterFunc(rexDisownGrace, func() {
 		b.mu.Lock()
 		_, hasWatcher := b.watchers[a.BlockID]
+		_, hasVT := b.vtWatchers[a.BlockID]
 		delete(b.pendingDisown, a.BlockID)
 		b.mu.Unlock()
-		if !hasWatcher {
+		if !hasWatcher && !hasVT {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			_ = b.Disown(ctx, a)
 			cancel()

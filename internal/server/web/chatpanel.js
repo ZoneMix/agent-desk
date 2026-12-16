@@ -19,7 +19,7 @@ import { createRequestsView } from './requests.js';
 import { animate, fadeIn, ms } from './panelmotion.js';
 import { MAIN_MIN, WIDTH_MIN, createPanelSlide } from './panelslide.js';
 import { createTasksView } from './tasks.js';
-import { createRexView, createTermView } from './termview.js';
+import { createRexView, createTermView, scheduleTerminals } from './termview.js';
 
 export { VIEW_LABELS };
 
@@ -123,6 +123,7 @@ export function createChatPanel(host) {
       const moves = before.map((id) => animate(cellFor(id).cell, [{ flexGrow: shareIn(was, id) }, { flexGrow: shareIn(next, id) }], '--dur', true));
       if (after.length === 1) moves.push(slideBar(cellFor(after[0]), false));
       placeBrowser(); // it hides while the views move
+      scheduleTerminals();
       Promise.all(moves).then((held) => {
         if (key === k) commit(next, user);
         held.forEach((a) => a?.cancel());
@@ -136,6 +137,7 @@ export function createChatPanel(host) {
       after.forEach((id) => animate(cellFor(id).cell, [{ flexGrow: before.includes(id) ? shareIn(was, id) : 0 }, { flexGrow: shareIn(next, id) }]));
       if (before.length === 1) after.forEach((id) => slideBar(cellFor(id), true));
       placeBrowser();
+      scheduleTerminals();
     }
   }
 
@@ -408,8 +410,14 @@ export function createChatPanel(host) {
     if (action === 'pick') fixed.browser.pick();
   }
 
+  function rexAction() {
+    if (!available().includes('rex')) return;
+    if (isOpen() && L.shows(layout(), 'rex')) { setOpen(false); return; }
+    setOpen(true, 'rex');
+  }
+
   return {
-    isOpen, setOpen, follow, mount, browserAction,
+    isOpen, setOpen, follow, mount, browserAction, rexAction,
     // The header button that shows or hides it for a chat.
     toggle: toggleFor,
     stop: () => allViews().forEach(([, v]) => v.stop()),

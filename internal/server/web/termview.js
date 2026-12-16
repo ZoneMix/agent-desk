@@ -1,25 +1,24 @@
 // Live Rex terminal views: either a chat's own shell (a Rex pane started in
-// its folder and sized to fill the panel), or the agent's own live Rex pane
-// (streamed in real time and dynamically sized to Agent Desk while active,
-// releasing ownership back to Rex.app whenever you switch away).
+// its folder and sized to fill the panel), or the agent's own live Rex pane.
+// Tier 1 (Mac app): native SwiftTerm NSView overlaid on the slot over /api/term/ws.
+// Tier 2 (Browsers): Ghostty WASM VT emulator (ghostty-web) over /api/term/ws.
+// Tier 3 (Fallback): row-diffed DOM surface over /api/term/stream SSE.
 import { get, post } from './api.js';
 import { h, icon, toast } from './dom.js';
+import { createNativeTerminalSlot, hasNativeTerminal, scheduleTerminals } from './termnative.js';
 import { connectTermStream, createSurface, watchDisplayChange, wireInput } from './termsurface.js';
+import { createVTTerminal } from './termvt.js';
 
 export { bytesFor, fitSize, rowKey } from './termsurface.js';
+export { scheduleTerminals };
 
-const RESIZE_MS = 100; // panel slide and divider drag settle time
-const BLUR_DISOWN_MS = 120; // brief settle before releasing Rex width ownership on window blur
+const RESIZE_MS = 100;
+const BLUR_DISOWN_MS = 120;
 
-// Each chat's shells, by chat key and shell id (none for the first), for
-// this page's life.
 const shells = new Map();
 const slot = (k, id) => (id ? `${k}#${id}` : k);
-// Shells asked of the engine once this page life (after a reload, the
-// engine still knows the terminals the page showed).
 const looked = new Set();
 
-// The terminal's text follows the app's zoom; clean up legacy storage key.
 const OLD_FONT_KEY = 'agentdesk.termfont';
 try {
   localStorage.removeItem(OLD_FONT_KEY);
@@ -41,15 +40,23 @@ function disownKeepalive(body) {
   }
 }
 
+let nativeSlotSeq = 0;
+
 // key(): the front chat (null shows nothing). id: which of the chat's
 // shells this view shows (none for the first). label: what it is called.
 export function createTermView({ key, id = '', label = 'Terminal', onEnded = () => {} }) {
   const which = id ? { id } : {};
+  const nativeId = `term:${id || '1'}:${++nativeSlotSeq}`;
   const surface = createSurface(label);
+  const vtHost = h('div', { class: 'tv-vt-host' });
   const closeBtn = h('button', { type: 'button', class: 'icon-btn tv-close', title: 'Close this terminal pane in Rex', 'aria-label': 'Close terminal',
     onclick: () => closeShell() }, icon('power'));
   let running = false;
   let stream = null;
+  let vt = null;
+  let mode = 'idle'; // 'native' | 'vt' | 'sse' | 'idle'
+  let allowNative = hasNativeTerminal();
+  let allowVT = true;
   let shown = null;
   let opening = false;
   let sized = '';
@@ -59,8 +66,28 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
   const shell = () => (shown ? shells.get(slot(shown, id)) ?? null : null);
   const hasShell = (k) => shells.has(slot(k, id));
 
+  const nativeSlot = createNativeTerminalSlot({
+    id: nativeId,
+    root: surface.root,
+    getTarget: () => {
+      const s = shell();
+      return s ? { kind: 'shell', target: s } : null;
+    },
+    onEnded: (reason) => {
+      const s = shell();
+      if (!s) return;
+      shells.delete(slot(shown, id));
+      showClosed(reason ? `The terminal is gone (${reason}).` : 'The terminal is gone.');
+      onEnded();
+    },
+    onFallback: () => {
+      allowNative = false;
+      if (running && shell()) startRenderer();
+    },
+  });
+
   const input = wireInput(surface, {
-    ready: () => Boolean(shell()),
+    ready: () => mode === 'sse' && Boolean(shell()),
     onSend: async (text) => {
       const s = shell();
       if (!s) return;
@@ -72,13 +99,25 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
     },
   });
 
-  function stopStream() {
+  function stopTransport() {
     if (stream) { stream.stop(); stream = null; }
+    if (vt) { vt.dispose(); vt = null; }
+    nativeSlot.stop();
+    mode = 'idle';
   }
 
   async function fitShell(forceMeasure = false) {
     const s = shell();
     if (!running || !s || !surface.root.isConnected) return;
+    if (mode === 'native') {
+      nativeSlot.schedule();
+      if (forceMeasure) nativeSlot.fit();
+      return;
+    }
+    if (mode === 'vt') {
+      vt?.fit(forceMeasure, false);
+      return;
+    }
     if (surface.scroll.closest('.panel-sliding')) { fitSoon(forceMeasure); return; }
     const dims = surface.fitMetrics(forceMeasure);
     if (!dims) return;
@@ -102,15 +141,17 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
   }
 
   function showClosed(text) {
-    stopStream();
+    stopTransport();
+    nativeSlot.close();
     closeBtn.hidden = true;
+    surface.root.replaceChildren(surface.scroll);
     surface.notice(text, h('button', { type: 'button', class: 'btn small', onclick: () => openShell() }, icon('terminal', 'icon tiny'), 'Open a terminal'));
   }
 
-  function startStream() {
-    stopStream();
-    const s = shell();
-    if (!running || !s || !surface.root.isConnected) return;
+  function startSSE(s) {
+    mode = 'sse';
+    surface.root.replaceChildren(surface.scroll);
+    surface.clear();
     stream = connectTermStream({ shell: s }, {
       onFrame: (out) => {
         if (shell() !== s) return;
@@ -141,6 +182,40 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
         }
       },
     });
+    fitSoon(false);
+  }
+
+  function startRenderer() {
+    stopTransport();
+    const s = shell();
+    if (!running || !s || !surface.root.isConnected) return;
+    if (allowNative && hasNativeTerminal()) {
+      mode = 'native';
+      surface.root.replaceChildren(h('div', { class: 'tv-native-slot' }));
+      nativeSlot.start();
+      return;
+    }
+    if (allowVT && typeof WebSocket !== 'undefined') {
+      mode = 'vt';
+      surface.root.replaceChildren(vtHost);
+      vt = createVTTerminal({
+        host: vtHost,
+        params: { shell: s },
+        isShell: true,
+        onEnded: (reason) => {
+          if (shell() !== s) return;
+          shells.delete(slot(shown, id));
+          showClosed(reason ? `The terminal is gone (${reason}).` : 'The terminal is gone.');
+          onEnded();
+        },
+        onFallback: () => {
+          allowVT = false;
+          if (running && shell() === s) startSSE(s);
+        },
+      });
+      return;
+    }
+    startSSE(s);
   }
 
   async function openShell() {
@@ -150,7 +225,6 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
       shells.set(slot(k, id), (await post('/api/shell', { key: k, ...which })).shell);
       sized = '';
       show(k);
-      fitShell(true);
     } catch (err) {
       showClosed(err.message);
     } finally {
@@ -161,9 +235,10 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
   function show(k) {
     shown = k;
     sized = '';
-    stopStream();
+    stopTransport();
     input.clear();
     if (!shell()) {
+      surface.root.replaceChildren(surface.scroll);
       if (opening) { surface.grid.replaceChildren(h('div', { class: 'tv-closed' }, h('p', {}, 'Opening a terminal...'))); return; }
       if (k && !looked.has(slot(k, id))) { find(k); return; }
       showClosed(k ? 'No terminal for this chat yet.' : 'Open a chat first.');
@@ -171,11 +246,7 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
       return;
     }
     closeBtn.hidden = false;
-    surface.clear();
-    if (running) {
-      startStream();
-      fitSoon(false);
-    }
+    if (running) startRenderer();
   }
 
   async function find(k) {
@@ -191,15 +262,18 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
 
   async function closeShell() {
     const s = shell();
-    stopStream();
+    stopTransport();
+    nativeSlot.close();
     try { await post('/api/shell/close', { key: shown, ...which }); } catch (err) { toast(err.message, 'error'); }
     if (shells.get(slot(shown, id)) === s) shells.delete(slot(shown, id));
     showClosed('Terminal closed.');
     onEnded();
   }
 
-  new ResizeObserver(() => { if (running) fitSoon(false); }).observe(surface.scroll);
+  new ResizeObserver(() => { if (running) fitSoon(false); }).observe(surface.root);
   watchDisplayChange((force) => { if (running) fitSoon(force); });
+  window.addEventListener('agentdesk:screen-change', () => { if (running) fitSoon(true); });
+  window.addEventListener('agentdesk:term-fit', () => { if (running) fitShell(true); });
   document.addEventListener('visibilitychange', () => { if (running && !document.hidden) fitSoon(false); });
 
   return {
@@ -208,22 +282,22 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
     start: () => {
       running = true;
       if (key() !== shown) show(key());
-      else {
-        if (!stream && shell()) startStream();
-        fitSoon(false);
-      }
+      else if (mode === 'idle' && shell()) startRenderer();
+      else fitSoon(false);
     },
     stop: () => {
       running = false;
       clearTimeout(resizeTimer);
       resizeTimer = null;
-      stopStream();
+      stopTransport();
     },
     reset: () => {
       shown = null;
       sized = '';
-      stopStream();
+      stopTransport();
+      nativeSlot.close();
       input.clear();
+      surface.root.replaceChildren(surface.scroll);
       surface.clear();
     },
     willOpen: () => { opening = Boolean(key() && !hasShell(key())); },
@@ -232,11 +306,13 @@ export function createTermView({ key, id = '', label = 'Terminal', onEnded = () 
   };
 }
 
-// The agent's own live Rex pane: streamed in real time over rexstream, fitted
-// to Agent Desk's active panel width while focused, and cleanly disowned back
-// to Rex.app's own width whenever you switch away or close the panel.
+// The agent's own live Rex pane: native SwiftTerm in Mac app, Ghostty WASM VT
+// in web browsers, row-diffed SSE fallback elsewhere, with focus-aware width
+// ownership that snaps cleanly between Agent Desk and Rex.app.
 export function createRexView({ key, label = 'Rex', onReveal = null }) {
+  const nativeId = `rex:${++nativeSlotSeq}`;
   const surface = createSurface(label, 'tv-rex');
+  const vtHost = h('div', { class: 'tv-vt-host' });
   const sizeLabel = h('span', { class: 'tv-size-label' }, '');
   const fitBtn = h('button', { type: 'button', class: 'tv-size-btn', title: 'Fit Rex terminal to this panel',
     'aria-label': 'Fit Rex terminal to this panel', onclick: () => fitNow(true, true) }, icon('fit', 'icon tiny'), sizeLabel);
@@ -251,6 +327,10 @@ export function createRexView({ key, label = 'Rex', onReveal = null }) {
 
   let running = false;
   let stream = null;
+  let vt = null;
+  let mode = 'idle'; // 'native' | 'vt' | 'sse' | 'idle'
+  let allowNative = hasNativeTerminal();
+  let allowVT = true;
   let shown = null;
   let alive = false;
   let owned = false;
@@ -278,6 +358,29 @@ export function createRexView({ key, label = 'Rex', onReveal = null }) {
     fitBtn.setAttribute('aria-label', owned ? `Terminal ${dims}, fitted to panel` : `Terminal ${dims} in Rex, click to fit to panel`);
   }
 
+  function showEnded() {
+    alive = false;
+    owned = false;
+    stopTransport();
+    nativeSlot.close();
+    fitBtn.hidden = true;
+    revealBtn.hidden = true;
+    surface.root.replaceChildren(surface.scroll);
+    surface.notice('This agent is no longer running in Rex.');
+  }
+
+  const nativeSlot = createNativeTerminalSlot({
+    id: nativeId,
+    root: surface.root,
+    getTarget: () => (shown && alive ? { kind: 'key', target: shown } : null),
+    onMeta: (m) => updateSizeBadge(m.cols, m.rows, m.owned),
+    onEnded: () => showEnded(),
+    onFallback: () => {
+      allowNative = false;
+      if (running && shown && alive) startRenderer();
+    },
+  });
+
   function clearTimers() {
     clearTimeout(resizeTimer);
     resizeTimer = null;
@@ -285,14 +388,25 @@ export function createRexView({ key, label = 'Rex', onReveal = null }) {
     blurTimer = null;
   }
 
-  function stopStream() {
+  function stopTransport() {
     if (stream) { stream.stop(); stream = null; }
+    if (vt) { vt.dispose(); vt = null; }
+    nativeSlot.stop();
+    mode = 'idle';
   }
 
   function disown(targetKey, keepalive = false) {
     if (!targetKey) return;
     sized = '';
     if (targetKey === shown) owned = false;
+    if (mode === 'native' && targetKey === shown && !keepalive) {
+      nativeSlot.disown();
+      return;
+    }
+    if (mode === 'vt' && vt && targetKey === shown) {
+      vt.disown(keepalive);
+      return;
+    }
     if (keepalive) {
       disownKeepalive({ key: targetKey });
       return;
@@ -303,6 +417,15 @@ export function createRexView({ key, label = 'Rex', onReveal = null }) {
   async function fitNow(forceMeasure = false, explicit = false) {
     const k = shown;
     if (!k || !alive || !running || !surface.root.isConnected) return;
+    if (mode === 'native') {
+      nativeSlot.schedule();
+      if (explicit || canOwn()) nativeSlot.fit();
+      return;
+    }
+    if (mode === 'vt') {
+      vt?.fit(forceMeasure, explicit);
+      return;
+    }
     if (!explicit && !canOwn()) return;
     if (!explicit && surface.scroll.closest('.panel-sliding')) { fitSoon(forceMeasure); return; }
     const dims = surface.fitMetrics(forceMeasure);
@@ -329,7 +452,7 @@ export function createRexView({ key, label = 'Rex', onReveal = null }) {
   }
 
   const input = wireInput(surface, {
-    ready: () => Boolean(shown && alive),
+    ready: () => mode === 'sse' && Boolean(shown && alive),
     onInteract: () => {
       clearTimeout(blurTimer);
       blurTimer = null;
@@ -346,24 +469,17 @@ export function createRexView({ key, label = 'Rex', onReveal = null }) {
     },
   });
 
-  function startStream() {
-    stopStream();
-    const k = shown;
-    if (!running || !k || !alive || !surface.root.isConnected) return;
+  function startSSE(k) {
+    mode = 'sse';
+    surface.root.replaceChildren(surface.scroll);
+    surface.clear();
     stream = connectTermStream({ key: k }, {
       onFrame: (out) => {
         if (shown !== k) return;
         surface.draw(out);
         updateSizeBadge(out.cols, out.rows, out.owned);
       },
-      onEnded: () => {
-        if (shown !== k) return;
-        alive = false;
-        owned = false;
-        fitBtn.hidden = true;
-        revealBtn.hidden = true;
-        surface.notice('This agent is no longer running in Rex.');
-      },
+      onEnded: () => { if (shown === k) showEnded(); },
       probe: async () => {
         if (shown !== k) return false;
         try {
@@ -375,19 +491,49 @@ export function createRexView({ key, label = 'Rex', onReveal = null }) {
           return true;
         } catch (err) {
           if (err.status === 404 || err.status === 409) {
-            if (shown === k) {
-              alive = false;
-              owned = false;
-              fitBtn.hidden = true;
-              revealBtn.hidden = true;
-              surface.notice('This agent is no longer running in Rex.');
-            }
+            if (shown === k) showEnded();
             return false;
           }
           return true;
         }
       },
     });
+    if (canOwn()) fitSoon(false);
+  }
+
+  function startRenderer() {
+    stopTransport();
+    const k = shown;
+    if (!running || !k || !alive || !surface.root.isConnected) return;
+    if (allowNative && hasNativeTerminal()) {
+      mode = 'native';
+      surface.root.replaceChildren(h('div', { class: 'tv-native-slot' }));
+      nativeSlot.start();
+      return;
+    }
+    if (allowVT && typeof WebSocket !== 'undefined') {
+      mode = 'vt';
+      surface.root.replaceChildren(vtHost);
+      vt = createVTTerminal({
+        host: vtHost,
+        params: { key: k },
+        isShell: false,
+        canOwn,
+        onMeta: (m) => { if (shown === k) updateSizeBadge(m.cols, m.rows, m.owned); },
+        onEnded: () => { if (shown === k) showEnded(); },
+        onInteract: () => {
+          clearTimeout(blurTimer);
+          blurTimer = null;
+          if (!owned) fitNow(false, true);
+        },
+        onFallback: () => {
+          allowVT = false;
+          if (running && shown === k && alive) startSSE(k);
+        },
+      });
+      return;
+    }
+    startSSE(k);
   }
 
   function show(k) {
@@ -400,39 +546,55 @@ export function createRexView({ key, label = 'Rex', onReveal = null }) {
     lastCols = 0;
     lastRows = 0;
     clearTimers();
-    stopStream();
+    stopTransport();
     input.clear();
     fitBtn.hidden = true;
     surface.root.classList.remove('tv-fitted');
     if (!k) {
+      nativeSlot.close();
       revealBtn.hidden = true;
+      surface.root.replaceChildren(surface.scroll);
       surface.notice('Open a chat first.');
       return;
     }
     revealBtn.hidden = !onReveal;
-    surface.clear();
-    if (running) {
-      startStream();
-      if (canOwn()) fitSoon(false);
-    }
+    if (running) startRenderer();
   }
 
   new ResizeObserver(() => {
     if (running && alive) fitSoon(false);
-  }).observe(surface.scroll);
+  }).observe(surface.root);
 
   watchDisplayChange((force) => {
     if (running && alive) fitSoon(force);
   });
 
+  window.addEventListener('agentdesk:screen-change', () => {
+    if (running && alive) fitSoon(true);
+  });
+
+  window.addEventListener('agentdesk:term-fit', () => {
+    if (running && alive) fitNow(true, true);
+  });
+
+  // Instant AppKit key-window notification (zero 120ms blur settle lag in Mac app).
+  window.addEventListener('agentdesk:window-focus', (e) => {
+    if (!running || !alive || !shown || mode === 'native') return;
+    clearTimeout(blurTimer);
+    blurTimer = null;
+    if (e.detail?.focused) fitNow(false, false);
+    else disown(shown);
+  });
+
   window.addEventListener('focus', () => {
+    if (mode === 'native') return; // Swift windowDidBecomeKey handles it at 0ms
     clearTimeout(blurTimer);
     blurTimer = null;
     if (running && alive && shown) fitNow(false, false);
   });
 
   window.addEventListener('blur', () => {
-    if (!running || !alive || !shown) return;
+    if (mode === 'native' || !running || !alive || !shown) return;
     clearTimeout(blurTimer);
     const target = shown;
     blurTimer = setTimeout(() => {
@@ -462,13 +624,11 @@ export function createRexView({ key, label = 'Rex', onReveal = null }) {
       else if (!was) {
         alive = Boolean(k);
         revealBtn.hidden = !alive || !onReveal;
-        if (alive) {
-          startStream();
-          if (canOwn()) fitSoon(false);
-        }
-      } else if (alive) {
-        if (!stream) startStream();
-        if (canOwn()) fitSoon(false);
+        if (alive) startRenderer();
+      } else if (alive && mode === 'idle') {
+        startRenderer();
+      } else if (alive && canOwn()) {
+        fitSoon(false);
       }
     },
     stop: () => {
@@ -476,7 +636,7 @@ export function createRexView({ key, label = 'Rex', onReveal = null }) {
       const wasOwned = owned;
       running = false;
       clearTimers();
-      stopStream();
+      stopTransport();
       if (target && wasOwned) disown(target);
     },
     reset: () => {
@@ -489,11 +649,13 @@ export function createRexView({ key, label = 'Rex', onReveal = null }) {
       lastCols = 0;
       lastRows = 0;
       clearTimers();
-      stopStream();
+      stopTransport();
+      nativeSlot.close();
       input.clear();
       fitBtn.hidden = true;
       revealBtn.hidden = true;
       surface.root.classList.remove('tv-fitted');
+      surface.root.replaceChildren(surface.scroll);
       surface.clear();
       if (target && wasOwned) disown(target);
     },

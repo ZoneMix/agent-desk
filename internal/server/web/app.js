@@ -461,6 +461,12 @@ function init() {
   // Edit > Find, Find Next and Find Previous in the Mac app.
   window.addEventListener('agentdesk:find', (e) => { const a = e.detail?.action; if (a === 'next') findStep(1); else if (a === 'prev') findStep(-1); else openFind(); });
   window.addEventListener('agentdesk:browser', (e) => browserAction(e.detail)); // ctrl+cmd+b, or Pick Element
+  window.addEventListener('agentdesk:rex-toggle', () => {
+    if (view !== 'project') {
+      chatPanel.follow(panes[active]?.key() ?? null);
+      chatPanel.rexAction();
+    }
+  }); // ctrl+cmd+r
   window.addEventListener('agentdesk:open-chat', (e) => open(e.detail)); // a clicked notification
   el('app').classList.toggle('no-sidebar', sidebarHidden());
   el('scrim').addEventListener('click', () => setDrawer(false));

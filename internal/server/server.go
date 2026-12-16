@@ -33,7 +33,7 @@ const (
 	cookieName  = "agentdesk_session"
 	nonceTTL    = time.Minute
 	keepalive   = 25 * time.Second
-	csp         = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	csp         = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
 
 // Port is the engine's port, from AGENTDESK_PORT when that is set.
@@ -189,6 +189,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.events(w, r)
 	case r.URL.Path == "/api/term/stream":
 		s.termStream(w, r)
+	case r.URL.Path == "/api/term/ws":
+		s.termWS(w, r)
 	case r.URL.Path == "/api/upload":
 		s.upload(w, r)
 	case strings.HasPrefix(r.URL.Path, "/api/uploads/"):
