@@ -173,7 +173,11 @@ func (s *Server) termType(r *http.Request, q request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	logAction(r, "typed in terminal", q.Key, fmt.Sprintf("%d bytes", len(q.Text)))
+	target := q.Key
+	if target == "" {
+		target = "shell:" + a.BlockID
+	}
+	logAction(r, "typed in terminal", target, fmt.Sprintf("%d bytes", len(q.Text)))
 	return ok(s.engine.typeTerm(r.Context(), a, q.Text))
 }
 

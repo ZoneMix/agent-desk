@@ -197,37 +197,81 @@ func withSessionSettings(argv []string) []string {
 	return append([]string{"claude", "--settings", ClaudeSettings}, argv[1:]...)
 }
 
-// Launch starts argv in dir in a new tab of the Rex session labeled
-// session (created when missing) and returns the new pane's block ID.
+// findSessionID returns the Rex session_id of an existing session labeled
+// session (case-insensitive), or "" when none exists or rex list fails.
+// Resolving by session_id avoids ambiguity when duplicate labels exist.
+func findSessionID(session string) string {
+	out, err := run(RexBin(), []string{"list", "--json"}, "")
+	if err != nil {
+		return ""
+	}
+	var list struct {
+		Sessions []struct {
+			SessionID string `json:"session_id"`
+			Label     string `json:"label"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal(out, &list); err != nil {
+		return ""
+	}
+	for _, s := range list.Sessions {
+		if strings.EqualFold(s.Label, session) && s.SessionID != "" {
+			return s.SessionID
+		}
+	}
+	return ""
+}
+
+// LaunchBlock starts argv in dir in a new tab of the Rex session labeled
+// session (created when missing) and returns both session ID and block ID.
 // argv is built by the caller from validated values only.
-func Launch(session, window, dir string, argv []string) (string, error) {
+func LaunchBlock(session, window, dir string, argv []string) (string, string, error) {
 	argv = withSessionSettings(argv)
+	sid := findSessionID(session)
 	var args []string
-	if _, err := run(RexBin(), []string{"capture", "-s", session, "--trim"}, ""); err == nil {
-		args = append([]string{"run", "-s", session, "--json", "--focus=false", "--label", window, "--cwd", dir, "--"}, argv...)
+	if sid != "" {
+		args = append([]string{"run", "-s", sid, "--json", "--focus=false", "--label", window, "--cwd", dir, "--"}, argv...)
 	} else {
 		args = append([]string{"new", "--json", "--cwd", dir, "--window", window, session, "--"}, argv...)
 	}
 	out, err := run(RexBin(), args, "")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	var res struct {
+		SessionID      string   `json:"session_id"`
 		BlockIDs       []string `json:"block_ids"`
 		InitialWindows []struct {
 			BlockIDs []string `json:"block_ids"`
 		} `json:"initial_windows"`
 	}
 	if err := json.Unmarshal(out, &res); err != nil {
-		return "", fmt.Errorf("unreadable result from rex: %w", err)
+		return "", "", fmt.Errorf("unreadable result from rex: %w", err)
+	}
+	if res.SessionID != "" {
+		sid = res.SessionID
 	}
 	if len(res.BlockIDs) > 0 {
-		return res.BlockIDs[0], nil
+		return sid, res.BlockIDs[0], nil
 	}
 	if len(res.InitialWindows) > 0 && len(res.InitialWindows[0].BlockIDs) > 0 {
-		return res.InitialWindows[0].BlockIDs[0], nil
+		return sid, res.InitialWindows[0].BlockIDs[0], nil
 	}
-	return "", errors.New("rex did not report the new pane")
+	return "", "", errors.New("rex did not report the new pane")
+}
+
+// Launch starts argv in dir in a new tab of the Rex session labeled
+// session (created when missing) and returns the new pane's block ID.
+func Launch(session, window, dir string, argv []string) (string, error) {
+	_, block, err := LaunchBlock(session, window, dir, argv)
+	return block, err
+}
+
+// CaptureBlock returns plain unwrapped screen text for any Rex block, even
+// before an agent registers in agentdesk's hook registry.
+func CaptureBlock(sessionID, blockID string) (string, error) {
+	out, err := run(RexBin(), []string{"capture", "-s", sessionID, "-b", blockID, "--trim", "--unwrap"}, "")
+	return string(out), err
 }
 
 // CaptureHTML returns the agent's screen as Rex's styled HTML, which keeps

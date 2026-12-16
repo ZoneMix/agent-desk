@@ -46,7 +46,7 @@ func DefaultProviders() map[string]Provider {
 			Name: "grok",
 			Argv: func(bypass bool) []string {
 				if bypass {
-					return []string{"grok", "agent", "stdio", "--always-approve"}
+					return []string{"grok", "agent", "--always-approve", "stdio"}
 				}
 				return []string{"grok", "agent", "stdio"}
 			},
@@ -246,7 +246,7 @@ func (m *Manager) resolveArgv(agent string, bypass bool) ([]string, error) {
 	return argv, nil
 }
 
-func (m *Manager) initializeClient(ctx context.Context, client *Client) error {
+func (m *Manager) initializeClient(ctx context.Context, client *Client) (InitializeResult, error) {
 	var initRes InitializeResult
 	initParams := InitializeParams{
 		ProtocolVersion:    ProtocolVersion,
@@ -254,9 +254,34 @@ func (m *Manager) initializeClient(ctx context.Context, client *Client) error {
 		ClientInfo:         ClientInfo{Name: clientName, Version: clientVersion},
 	}
 	if err := client.Call(ctx, MethodInitialize, initParams, &initRes); err != nil {
-		return fmt.Errorf("acp initialize: %w", err)
+		return InitializeResult{}, fmt.Errorf("acp initialize: %w", err)
 	}
-	return nil
+	return initRes, nil
+}
+
+func isAuthRequired(err error) bool {
+	var rpcErr *RPCError
+	return errors.As(err, &rpcErr) && rpcErr.Code == RPCAuthRequired
+}
+
+func (m *Manager) authenticateForRetry(ctx context.Context, client *Client, initRes InitializeResult, callErr error) (bool, error) {
+	if !isAuthRequired(callErr) {
+		return false, nil
+	}
+	methodID := ""
+	for _, am := range initRes.AuthMethods {
+		if am.ID != "" {
+			methodID = am.ID
+			break
+		}
+	}
+	if methodID == "" {
+		return false, nil
+	}
+	if err := client.Call(ctx, MethodAuthenticate, AuthenticateParams{MethodID: methodID}, nil); err != nil {
+		return true, fmt.Errorf("acp authenticate (%s): %w", methodID, err)
+	}
+	return true, nil
 }
 
 func (m *Manager) mcpServersFor(chatKey, dir string) []MCPServer {
@@ -271,12 +296,23 @@ func (m *Manager) mcpServersFor(chatKey, dir string) []MCPServer {
 }
 
 func (m *Manager) openSession(ctx context.Context, client *Client, dir string) (NewSessionResult, error) {
-	if err := m.initializeClient(ctx, client); err != nil {
+	initRes, err := m.initializeClient(ctx, client)
+	if err != nil {
 		return NewSessionResult{}, err
 	}
+	params := NewSessionParams{Cwd: dir, MCPServers: m.mcpServersFor("", dir)}
 	var created NewSessionResult
-	if err := client.Call(ctx, MethodSessionNew, NewSessionParams{Cwd: dir, MCPServers: m.mcpServersFor("", dir)}, &created); err != nil {
-		return NewSessionResult{}, fmt.Errorf("acp session/new: %w", err)
+	if err := client.Call(ctx, MethodSessionNew, params, &created); err != nil {
+		authed, aerr := m.authenticateForRetry(ctx, client, initRes, err)
+		if aerr != nil {
+			return NewSessionResult{}, aerr
+		}
+		if !authed {
+			return NewSessionResult{}, fmt.Errorf("acp session/new: %w", err)
+		}
+		if err := client.Call(ctx, MethodSessionNew, params, &created); err != nil {
+			return NewSessionResult{}, fmt.Errorf("acp session/new: %w", err)
+		}
 	}
 	if created.SessionID == "" {
 		return NewSessionResult{}, errors.New("acp session/new returned empty sessionId")
@@ -285,13 +321,30 @@ func (m *Manager) openSession(ctx context.Context, client *Client, dir string) (
 }
 
 func (m *Manager) openResumedSession(ctx context.Context, client *Client, sess *Session, rec SessionRecord) (NewSessionResult, error) {
-	if err := m.initializeClient(ctx, client); err != nil {
+	initRes, err := m.initializeClient(ctx, client)
+	if err != nil {
 		return NewSessionResult{}, err
 	}
 	servers := m.mcpServersFor(rec.Key, rec.Cwd)
+	authed := false
+	callWithAuth := func(method string, params, out any) error {
+		err := client.Call(ctx, method, params, out)
+		if err == nil || authed {
+			return err
+		}
+		didAuth, aerr := m.authenticateForRetry(ctx, client, initRes, err)
+		if aerr != nil {
+			return aerr
+		}
+		if !didAuth {
+			return err
+		}
+		authed = true
+		return client.Call(ctx, method, params, out)
+	}
 	if rec.SessionID != "" {
 		var loaded NewSessionResult
-		err := client.Call(ctx, MethodSessionLoad, LoadSessionParams{
+		err := callWithAuth(MethodSessionLoad, LoadSessionParams{
 			SessionID: rec.SessionID, Cwd: rec.Cwd, MCPServers: servers,
 		}, &loaded)
 		if err == nil {
@@ -306,7 +359,7 @@ func (m *Manager) openResumedSession(ctx context.Context, client *Client, sess *
 		sess.clearReplayedMessages()
 
 		var resumed NewSessionResult
-		err = client.Call(ctx, MethodSessionResume, ResumeSessionParams{
+		err = callWithAuth(MethodSessionResume, ResumeSessionParams{
 			SessionID: rec.SessionID, Cwd: rec.Cwd, MCPServers: servers,
 		}, &resumed)
 		if err == nil {
@@ -322,7 +375,7 @@ func (m *Manager) openResumedSession(ctx context.Context, client *Client, sess *
 	}
 
 	var created NewSessionResult
-	if err := client.Call(ctx, MethodSessionNew, NewSessionParams{Cwd: rec.Cwd, MCPServers: servers}, &created); err != nil {
+	if err := callWithAuth(MethodSessionNew, NewSessionParams{Cwd: rec.Cwd, MCPServers: servers}, &created); err != nil {
 		return NewSessionResult{}, fmt.Errorf("acp session/new fallback: %w", err)
 	}
 	if created.SessionID == "" {

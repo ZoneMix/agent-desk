@@ -22,6 +22,7 @@ const (
 	clientVersion = "0.1"
 
 	MethodInitialize               = "initialize"
+	MethodAuthenticate             = "authenticate"
 	MethodSessionNew               = "session/new"
 	MethodSessionLoad              = "session/load"
 	MethodSessionResume            = "session/resume"
@@ -32,6 +33,8 @@ const (
 	MethodSessionSetMode           = "session/set_mode"
 	MethodSessionUpdate            = "session/update"
 	MethodSessionRequestPermission = "session/request_permission"
+
+	RPCAuthRequired = -32000
 
 	UpdateUserMessageChunk  = "user_message_chunk"
 	UpdateAgentThoughtChunk = "agent_thought_chunk"
@@ -119,10 +122,21 @@ type AgentInfo struct {
 	Version string `json:"version,omitempty"`
 }
 
+type AuthMethod struct {
+	ID          string `json:"id"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+type AuthenticateParams struct {
+	MethodID string `json:"methodId"`
+}
+
 type InitializeResult struct {
 	ProtocolVersion   int             `json:"protocolVersion"`
 	AgentCapabilities json.RawMessage `json:"agentCapabilities,omitempty"`
 	AgentInfo         *AgentInfo      `json:"agentInfo,omitempty"`
+	AuthMethods       []AuthMethod    `json:"authMethods,omitempty"`
 }
 
 type EnvVar struct {

@@ -59,6 +59,8 @@ type ProjectView struct {
 	Dir          string       `json:"dir"`
 	Orchestrator string       `json:"orchestrator"`
 	OrchState    string       `json:"orchestratorState"`
+	OrchError    string       `json:"orchestratorError,omitempty"`
+	OrchTrustDir string       `json:"orchestratorTrustDir,omitempty"`
 	Icon         string       `json:"icon,omitempty"` // its chosen icon; empty is a folder
 	Threads      []ThreadView `json:"threads"`
 	Helpers      int          `json:"helpers,omitempty"` // running across the orchestrator and its threads
@@ -147,14 +149,20 @@ func (e *Engine) StartOrchestrator(id string) error {
 		e.mu.Unlock()
 		return errors.New("no such project")
 	}
-	if e.agentForRef(p.Orchestrator) != nil || e.startingOrch[id] {
+	if e.agentForRef(p.Orchestrator) != nil || e.startingOrch[id] || e.orchLaunches[id].active() {
 		e.mu.Unlock()
 		return nil
 	}
 	e.startingOrch[id] = true
+	delete(e.orchLaunches, id)
 	argv := orchestratorArgv(p)
 	if p.Orchestrator.AgentSessionID != "" {
-		argv = append(argv, "--resume", p.Orchestrator.AgentSessionID)
+		if hasSavedTranscript("claude", p.Dir, p.Orchestrator.AgentSessionID) {
+			argv = append(argv, "--resume", p.Orchestrator.AgentSessionID)
+		} else {
+			p.Orchestrator.AgentSessionID = ""
+			e.saveProjectsLocked()
+		}
 	}
 	name, dir := p.Session(), p.Dir
 	e.mu.Unlock()
@@ -163,17 +171,26 @@ func (e *Engine) StartOrchestrator(id string) error {
 		delete(e.startingOrch, id)
 		e.mu.Unlock()
 	}()
-	block, err := agents.Launch(name, "orchestrator", dir, argv)
+	sid, block, err := agents.LaunchBlock(name, "orchestrator", dir, argv)
 	if err != nil {
+		e.mu.Lock()
+		e.orchLaunches[id] = &orchLaunch{done: true, err: err.Error()}
+		e.mu.Unlock()
+		e.publish()
 		return err
 	}
 	e.mu.Lock()
 	if cur := e.projectLocked(id); cur != nil {
 		cur.Orchestrator.BlockID = block
+		e.orchLaunches[id] = &orchLaunch{blockID: block, sessionID: sid, dir: dir, startedAt: time.Now()}
 		e.saveProjectsLocked()
 	}
 	e.mu.Unlock()
+	e.publish()
 	e.Poke()
+	if sid != "" {
+		e.spawn(func() { e.watchOrchLaunch(id, sid, block, dir) })
+	}
 	return nil
 }
 
@@ -274,7 +291,7 @@ func (e *Engine) schedule() {
 		room := p.MaxThreads - e.activeLocked(p)
 		for _, t := range p.Threads {
 			a := e.agentForRef(t.Ref)
-			if a != nil && t.Ref.AgentSessionID == "" && a.AgentSessionID != "" {
+			if a != nil && a.AgentSessionID != "" && (t.Ref.AgentSessionID == "" || (t.Ref.BlockID == a.BlockID && t.Ref.AgentSessionID != a.AgentSessionID)) {
 				t.Ref.AgentSessionID, changed = a.AgentSessionID, true
 			}
 			if a != nil && t.Delivered && !t.Ran && ranStates[effectiveState(*a, e.scripts["agent:"+a.BlockID])] {
@@ -308,8 +325,11 @@ func (e *Engine) schedule() {
 				})
 			}
 		}
-		if a := e.agentForRef(p.Orchestrator); a != nil && p.Orchestrator.AgentSessionID == "" && a.AgentSessionID != "" {
-			p.Orchestrator.AgentSessionID, changed = a.AgentSessionID, true
+		if a := e.agentForRef(p.Orchestrator); a != nil {
+			delete(e.orchLaunches, p.ID)
+			if a.AgentSessionID != "" && (p.Orchestrator.AgentSessionID == "" || (p.Orchestrator.BlockID == a.BlockID && p.Orchestrator.AgentSessionID != a.AgentSessionID)) {
+				p.Orchestrator.AgentSessionID, changed = a.AgentSessionID, true
+			}
 		}
 	}
 	if changed {

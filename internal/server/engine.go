@@ -49,6 +49,9 @@ type Engine struct {
 	shells       map[string]shellRef     // terminals opened beside a chat, by chat key
 	openingShell map[string]bool         // shell keys currently launching (under mu)
 	startingOrch map[string]bool         // project IDs whose orchestrator is currently launching (under mu)
+	orchLaunches map[string]*orchLaunch  // pending/failed orchestrator startups by project ID (under mu)
+	stopCh       chan struct{}           // closed in Shutdown to cancel background watchers
+	stopOnce     sync.Once
 	doctor       *doctor.Doctor          // looks into Agent Desk's own errors
 	lastErr      string
 	helpers      map[string][]transcript.Helper // subagents per chat
@@ -120,7 +123,7 @@ func NewEngine(hub *live.Hub) *Engine {
 		scripts: map[string]transcript.Transcript{}, paths: map[string]string{}, prompts: map[string]*screen.Prompt{},
 		archive: a, reader: transcript.NewReader(), hub: hub, subs: map[chan Event]bool{}, refresh: make(chan struct{}, 1),
 		modes: map[string]modeOverride{}, choices: map[string]choiceOverride{}, suggests: map[string]suggestState{}, closing: map[string]bool{}, shells: map[string]shellRef{},
-		openingShell: map[string]bool{}, startingOrch: map[string]bool{}, lastStates: map[string]string{}, eventCh: make(chan struct{}),
+		openingShell: map[string]bool{}, startingOrch: map[string]bool{}, orchLaunches: map[string]*orchLaunch{}, stopCh: make(chan struct{}), lastStates: map[string]string{}, eventCh: make(chan struct{}),
 	}
 	e.tokens, e.usage = transcript.NewTokens(), map[string]usage.Session{}
 	e.firstPrompts, e.desktopTitles = transcript.NewFirstPrompts(), map[string]string{}

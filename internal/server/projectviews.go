@@ -60,9 +60,21 @@ func (e *Engine) projectViewsLocked() []ProjectView {
 	for _, p := range e.projects {
 		v := ProjectView{ID: p.ID, Name: p.Name, Dir: p.Dir, OrchState: "stopped", Icon: p.Icon, Threads: []ThreadView{}}
 		if a := e.agentForRef(p.Orchestrator); a != nil {
+			delete(e.orchLaunches, p.ID)
 			v.Orchestrator = "agent:" + a.BlockID
 			v.OrchState = effectiveState(*a, e.scripts[v.Orchestrator])
 			v.Helpers, v.Tasks = e.runningHelpersLocked(v.Orchestrator), e.runningTasksLocked(v.Orchestrator)
+		} else if l := e.orchLaunches[p.ID]; l != nil {
+			if l.active() {
+				if l.needsTrust {
+					v.OrchState = "needs_trust"
+					v.OrchTrustDir = l.trustDir
+				} else {
+					v.OrchState = "starting"
+				}
+			} else if l.err != "" {
+				v.OrchError = l.err
+			}
 		}
 		for _, t := range p.Threads {
 			tv := e.threadViewLocked(p, t)

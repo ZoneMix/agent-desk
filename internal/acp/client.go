@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -63,12 +64,38 @@ type Client struct {
 	closeOnce sync.Once
 }
 
+// resolveCommand finds bin on PATH, falling back to standard user install dirs
+// when the server was started from a GUI app with a minimal macOS PATH.
+func resolveCommand(bin string) string {
+	if strings.ContainsRune(bin, filepath.Separator) {
+		return bin
+	}
+	if found, err := exec.LookPath(bin); err == nil && found != "" {
+		return found
+	}
+	dirs := []string{"/opt/homebrew/bin", "/usr/local/bin"}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		dirs = append([]string{
+			filepath.Join(home, ".local", "bin"),
+			filepath.Join(home, ".grok", "bin"),
+			filepath.Join(home, ".claude", "bin"),
+		}, dirs...)
+	}
+	for _, dir := range dirs {
+		cand := filepath.Join(dir, bin)
+		if st, err := os.Stat(cand); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
+			return cand
+		}
+	}
+	return bin
+}
+
 // StartClient launches an ACP subprocess with REX_BLOCK stripped from its env.
 func StartClient(dir string, argv []string, handlers ClientHandlers) (*Client, error) {
 	if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
 		return nil, errors.New("acp command argv is empty")
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd := exec.Command(resolveCommand(argv[0]), argv[1:]...)
 	cmd.Dir = dir
 	cmd.Env = envWithoutRexBlock(os.Environ())
 	errBuf := &cappedBuffer{max: stderrCap}

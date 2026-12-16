@@ -105,7 +105,13 @@ func (e *Engine) reopenThread(projectID, threadID string) error {
 		e.mu.Unlock()
 		return nil
 	}
-	argv := append(threadArgv(p, t), "--resume", t.Ref.AgentSessionID)
+	argv := threadArgv(p, t)
+	if hasSavedTranscript(t.Agent, t.WorkDir(p), t.Ref.AgentSessionID) {
+		argv = append(argv, "--resume", t.Ref.AgentSessionID)
+	} else {
+		t.Ref.AgentSessionID = ""
+		e.saveProjectsLocked()
+	}
 	name, dir := p.Session(), t.WorkDir(p)
 	window := threadWindow(t)
 	e.mu.Unlock()

@@ -3,6 +3,7 @@
 
 const STATES = {
   blocked: { group: 'needs', label: 'Needs you', tone: 'needs' },
+  needs_trust: { group: 'needs', label: 'Trust folder', tone: 'needs' },
   failed: { group: 'needs', label: 'Failed', tone: 'failed' },
   working: { group: 'working', label: 'Working', tone: 'working' },
   starting: { group: 'working', label: 'Starting', tone: 'working' },

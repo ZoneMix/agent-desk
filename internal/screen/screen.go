@@ -232,3 +232,91 @@ func parseAgyModelLabel(s string) (model, effort string) {
 func agyFooterMode(lines []string) string {
 	return ParseAgyFooter(strings.Join(lines, "\n")).Mode
 }
+
+// TrustPrompt represents Claude Code's workspace folder trust confirmation
+// shown before SessionStart hooks run in a newly opened directory.
+type TrustPrompt struct {
+	Folder      string
+	TrustIdx    int
+	SelectedIdx int
+}
+
+// ConfirmKeys returns the terminal keystrokes required to choose "Yes, I trust
+// this folder" and press Enter from the current cursor position.
+func (tp *TrustPrompt) ConfirmKeys() []string {
+	if tp == nil {
+		return nil
+	}
+	var keys []string
+	diff := tp.TrustIdx - tp.SelectedIdx
+	for i := 0; i < diff; i++ {
+		keys = append(keys, "\x1b[B")
+	}
+	for i := 0; i < -diff; i++ {
+		keys = append(keys, "\x1b[A")
+	}
+	return append(keys, "\r")
+}
+
+// ParseTrustPrompt detects Claude Code's folder trust gate on screen, returning
+// nil unless both the trust heading and a cursor-marked option list are present.
+func ParseTrustPrompt(text string) *TrustPrompt {
+	lower := strings.ToLower(text)
+	if !strings.Contains(lower, "yes, i trust this folder") {
+		return nil
+	}
+	if !strings.Contains(lower, "quick safety check") &&
+		!strings.Contains(lower, "accessing workspace") &&
+		!strings.Contains(lower, "do you trust the files in this folder") {
+		return nil
+	}
+	lines := strings.Split(text, "\n")
+	folder := extractTrustFolder(lines)
+	trustIdx, exitIdx, selIdx := -1, -1, -1
+	optCount := 0
+	for _, raw := range lines {
+		l := strings.ToLower(strings.TrimSpace(raw))
+		if l == "" {
+			continue
+		}
+		isTrust := strings.Contains(l, "yes, i trust this folder")
+		isExit := strings.Contains(l, "no, exit")
+		if !isTrust && !isExit {
+			continue
+		}
+		if selected.MatchString(raw) {
+			selIdx = optCount
+		}
+		if isTrust {
+			trustIdx = optCount
+		} else {
+			exitIdx = optCount
+		}
+		optCount++
+	}
+	if trustIdx < 0 || exitIdx < 0 || selIdx < 0 {
+		return nil
+	}
+	return &TrustPrompt{Folder: folder, TrustIdx: trustIdx, SelectedIdx: selIdx}
+}
+
+func extractTrustFolder(lines []string) string {
+	seenHeader := false
+	for _, raw := range lines {
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			continue
+		}
+		if strings.EqualFold(t, "accessing workspace:") {
+			seenHeader = true
+			continue
+		}
+		if seenHeader {
+			if strings.HasPrefix(t, "/") || strings.HasPrefix(t, "~") {
+				return t
+			}
+			return ""
+		}
+	}
+	return ""
+}

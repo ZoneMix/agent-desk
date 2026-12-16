@@ -62,6 +62,9 @@
 .start-card h2 { margin: 6px 0 0; font-size: 18px; }
 .start-card p { margin: 0; color: var(--muted); }
 .start-card .btn { margin-top: 8px; }
+.start-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
+.start-actions .btn { margin-top: 0; }
+.start-error { padding: 8px 12px; border-radius: 9px; background: color-mix(in srgb, var(--danger) 12%, transparent); border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent); color: var(--danger); font-size: 13px; text-align: left; }
 .start-icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: var(--surface); color: var(--muted); border: 1px solid var(--border); }
 .start-icon .icon { width: 24px; height: 24px; }
 .start-card .btn, .notice .btn, .btn.small { display: inline-flex; align-items: center; gap: 6px; }

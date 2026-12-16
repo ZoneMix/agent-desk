@@ -20,6 +20,8 @@ test('each thread reads as its group, label and tone', () => {
 
 test('the orchestrator needs you while its chat shows a prompt', () => {
   assert.equal(orchestratorInfo({ orchestratorState: 'working' }, { prompt: { question: 'Go on?' } }).label, 'Needs you');
+  assert.equal(orchestratorInfo({ orchestratorState: 'needs_trust' }, null).label, 'Trust folder');
+  assert.equal(orchestratorInfo({ orchestratorState: 'needs_trust' }, null).tone, 'needs');
   assert.equal(orchestratorInfo({ orchestratorState: 'working' }, {}).label, 'Working');
   assert.equal(orchestratorInfo({ orchestratorState: '' }, null).tone, 'stopped');
 });

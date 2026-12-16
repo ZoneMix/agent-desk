@@ -322,8 +322,11 @@ async function newSession() {
 
 async function startSession(e) {
   e.preventDefault();
+  const formEl = el('new-form');
+  const submit = formEl.querySelector('button[type="submit"]');
+  if (submit?.disabled) return;
   const dir = el('new-dir').value.trim();
-  const form = new FormData(el('new-form'));
+  const form = new FormData(formEl);
   const agent = form.get('agent');
   const supportsAcp = agent === 'grok' || agent === 'agy';
   const payload = {
@@ -333,6 +336,10 @@ async function startSession(e) {
     ...(supportsAcp ? { transport: form.get('transport') || 'acp' } : {}),
     ...(el('new-bypass').checked ? { bypass: true, confirm: 'bypass' } : {}),
   };
+  if (submit) {
+    submit.disabled = true;
+    submit.textContent = 'Starting...';
+  }
   try {
     const out = await post('/api/new', payload);
     el('new-dialog').close();
@@ -344,6 +351,11 @@ async function startSession(e) {
     }
   } catch (err) {
     toast(err.message, 'error');
+  } finally {
+    if (submit) {
+      submit.disabled = false;
+      submit.textContent = 'Start';
+    }
   }
 }
 

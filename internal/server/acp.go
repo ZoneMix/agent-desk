@@ -78,6 +78,11 @@ func (e *Engine) shutdownACP() {
 // Shutdown stops all live ACP sessions, releases Rex block ownership, and waits
 // for background goroutines.
 func (e *Engine) Shutdown() {
+	e.stopOnce.Do(func() {
+		if e.stopCh != nil {
+			close(e.stopCh)
+		}
+	})
 	if e.rex != nil {
 		e.rex.Close()
 	}

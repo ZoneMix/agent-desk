@@ -187,10 +187,48 @@ export function createProjectView(host) {
     onclick: () => setOpen(!isOpen()),
   }, icon('panel'));
 
+  let startingId = null;
+  let trustingId = null;
+
   async function start() {
+    const id = projectId;
+    if (!id || startingId === id) return;
+    startingId = id;
+    renderMain();
     try {
-      await post('/api/projects/start', { project: projectId });
-      toast('Starting the orchestrator in Rex.');
+      await post('/api/projects/start', { project: id });
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      if (startingId === id) {
+        startingId = null;
+        renderMain();
+      }
+    }
+  }
+
+  async function trustFolder() {
+    const id = projectId;
+    if (!id || trustingId === id) return;
+    trustingId = id;
+    renderMain();
+    try {
+      await post('/api/projects/trust', { project: id });
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      if (trustingId === id) {
+        trustingId = null;
+        renderMain();
+      }
+    }
+  }
+
+  async function cancelStart() {
+    const id = projectId;
+    if (!id) return;
+    try {
+      await post('/api/projects/cancel-start', { project: id });
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -200,21 +238,52 @@ export function createProjectView(host) {
     type: 'button', class: 'icon-btn', title: 'Project settings', 'aria-label': 'Project settings', onclick: () => openProjectSettings(projectId),
   }, icon('gear'));
 
-  const startButton = () => h('button', { type: 'button', class: 'btn primary', onclick: start }, icon('play', 'icon tiny'), 'Start orchestrator');
+  const startButton = (busy = false) => h('button', {
+    type: 'button', class: 'btn primary', disabled: busy, onclick: start,
+  }, icon('play', 'icon tiny'), busy ? 'Starting...' : 'Start orchestrator');
 
   function startScreen(p) {
     const c = counts(p);
     const open = p.threads.length - c.resolved;
+    const isTrust = p.orchestratorState === 'needs_trust';
+    const isStarting = p.orchestratorState === 'starting' || startingId === p.id;
+    const info = isTrust ? { tone: 'needs', label: 'Trust folder' }
+      : isStarting ? { tone: 'working', label: 'Starting' }
+        : { tone: 'stopped', label: 'Stopped' };
+    let bodyNodes;
+    if (isTrust) {
+      const folder = p.orchestratorTrustDir || p.dir;
+      const busy = trustingId === p.id;
+      bodyNodes = [
+        h('h2', {}, 'Trust this folder to start?'),
+        h('p', {}, `Claude Code paused on its workspace safety check for ${folder}. Confirm once to let the orchestrator run here.`),
+        h('div', { class: 'start-actions' },
+          h('button', { type: 'button', class: 'btn primary', disabled: busy, onclick: trustFolder }, icon('shield', 'icon tiny'), busy ? 'Confirming...' : 'Trust folder and continue'),
+          h('button', { type: 'button', class: 'btn', disabled: busy, onclick: cancelStart }, 'Cancel')),
+      ];
+    } else if (isStarting) {
+      bodyNodes = [
+        h('h2', {}, 'Starting the orchestrator'),
+        h('p', {}, `Waiting for Claude Code in ${p.name} to finish starting in Rex.`),
+        open ? h('p', { class: 'note' }, `${open} open thread${open === 1 ? '' : 's'}. Threads keep running on their own.`) : null,
+        startButton(true),
+      ];
+    } else {
+      bodyNodes = [
+        h('h2', {}, 'The orchestrator is not running'),
+        h('p', {}, `It plans the work in ${p.name} and starts threads that run on this Mac. Starting it picks up where it left off.`),
+        p.orchestratorError ? h('p', { class: 'start-error', role: 'alert' }, p.orchestratorError) : null,
+        open ? h('p', { class: 'note' }, `${open} open thread${open === 1 ? '' : 's'}. Threads keep running on their own.`) : null,
+        startButton(false),
+      ];
+    }
     return h('section', { class: 'pane' },
       h('header', { class: 'pane-head' },
         h('div', { class: 'head-main' }, h('h1', { title: p.dir }, projectMark(p, 'head-mark'), p.name), h('div', { class: 'head-sub' }, h('span', { class: 'sub flush' }, p.dir))),
-        h('div', { class: 'head-side' }, h('span', { class: 'pill tone-stopped' }, h('span', { class: 'dot' }), 'Stopped'), settingsButton(), panelToggle())),
+        h('div', { class: 'head-side' }, h('span', { class: `pill tone-${info.tone}` }, h('span', { class: 'dot' }), info.label), settingsButton(), panelToggle())),
       h('div', { class: 'scroller' }, h('div', { class: 'start-card' },
         projectMark(p, 'start-icon'),
-        h('h2', {}, 'The orchestrator is not running'),
-        h('p', {}, `It plans the work in ${p.name} and starts threads that run on this Mac. Starting it picks up where it left off.`),
-        open ? h('p', { class: 'note' }, `${open} open thread${open === 1 ? '' : 's'}. Threads keep running on their own.`) : null,
-        startButton())));
+        ...bodyNodes)));
   }
 
   function renderMain() {

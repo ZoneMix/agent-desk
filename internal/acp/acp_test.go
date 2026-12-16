@@ -32,24 +32,27 @@ func TestHelperACPProcess(t *testing.T) {
 }
 
 type fakeACPServer struct {
-	sessID     string
-	legacy     bool
-	resumeMode string
-	writeMu    sync.Mutex
-	mu         sync.Mutex
-	mcpCount   int
-	opts       []ConfigOption
-	models     ModelsState
-	modes      ModesState
-	permCh     map[string]chan PermissionOutcome
-	cancelCh   chan struct{}
+	sessID      string
+	legacy      bool
+	resumeMode  string
+	requireAuth bool
+	authed      bool
+	writeMu     sync.Mutex
+	mu          sync.Mutex
+	mcpCount    int
+	opts        []ConfigOption
+	models      ModelsState
+	modes       ModesState
+	permCh      map[string]chan PermissionOutcome
+	cancelCh    chan struct{}
 }
 
 func newFakeACPServer(sessID string, legacy bool, resumeMode string) *fakeACPServer {
 	s := &fakeACPServer{
-		sessID:     sessID,
-		legacy:     legacy,
-		resumeMode: resumeMode,
+		sessID:      sessID,
+		legacy:      legacy,
+		resumeMode:  resumeMode,
+		requireAuth: os.Getenv("FAKE_ACP_REQUIRE_AUTH") == "1",
 		models: ModelsState{
 			CurrentModelID: "model-a",
 			AvailableModels: []ModelInfo{
@@ -143,6 +146,8 @@ func (s *fakeACPServer) handleLine(line []byte) {
 	switch msg.Method {
 	case MethodInitialize:
 		s.handleInit(msg.ID, msg.Params)
+	case MethodAuthenticate:
+		s.handleAuth(msg.ID, msg.Params)
 	case MethodSessionNew:
 		s.handleNew(msg.ID, msg.Params)
 	case MethodSessionLoad:
@@ -165,13 +170,37 @@ func (s *fakeACPServer) handleInit(id, raw json.RawMessage) {
 		s.sendError(id, -32602, "unexpected initialize params")
 		return
 	}
-	s.sendResult(id, InitializeResult{
+	res := InitializeResult{
 		ProtocolVersion: ProtocolVersion,
 		AgentInfo:       &AgentInfo{Name: "fake-acp", Version: "1.0"},
-	})
+	}
+	if s.requireAuth {
+		res.AuthMethods = []AuthMethod{{ID: "grok.com", Name: "Grok"}}
+	}
+	s.sendResult(id, res)
+}
+
+func (s *fakeACPServer) handleAuth(id, raw json.RawMessage) {
+	var p AuthenticateParams
+	_ = json.Unmarshal(raw, &p)
+	if p.MethodID != "grok.com" {
+		s.sendError(id, RPCAuthRequired, "unknown auth method")
+		return
+	}
+	s.mu.Lock()
+	s.authed = true
+	s.mu.Unlock()
+	s.sendResult(id, map[string]any{})
 }
 
 func (s *fakeACPServer) handleNew(id, raw json.RawMessage) {
+	s.mu.Lock()
+	needsAuth := s.requireAuth && !s.authed
+	s.mu.Unlock()
+	if needsAuth {
+		s.sendError(id, RPCAuthRequired, "Authentication required")
+		return
+	}
 	var p NewSessionParams
 	_ = json.Unmarshal(raw, &p)
 	s.mu.Lock()
@@ -465,7 +494,7 @@ func TestDefaultProviders(t *testing.T) {
 	if got := p["grok"].Argv(false); !slices.Equal(got, []string{"grok", "agent", "stdio"}) {
 		t.Fatalf("grok argv = %v", got)
 	}
-	if got := p["grok"].Argv(true); !slices.Equal(got, []string{"grok", "agent", "stdio", "--always-approve"}) {
+	if got := p["grok"].Argv(true); !slices.Equal(got, []string{"grok", "agent", "--always-approve", "stdio"}) {
 		t.Fatalf("grok bypass argv = %v", got)
 	}
 }
@@ -1044,5 +1073,46 @@ func TestTakeDeltaIncrementalTail(t *testing.T) {
 	d2 := sess.TakeDelta()
 	if d2 == nil || d2.BaseRev != d1.Size || d2.From != 2 || d2.Total != 4 || len(d2.Messages) != 2 || d2.Messages[1].Text != "echo:second" {
 		t.Fatalf("second delta = %+v (d1.Size=%d)", d2, d1.Size)
+	}
+}
+
+func TestDefaultProvidersGrokBypassFlagOrder(t *testing.T) {
+	p := DefaultProviders()
+	got := p["grok"].Argv(true)
+	want := []string{"grok", "agent", "--always-approve", "stdio"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("grok bypass argv = %v, want %v", got, want)
+	}
+}
+
+func TestManagerAuthenticatesOnAuthRequired(t *testing.T) {
+	t.Setenv("FAKE_ACP_REQUIRE_AUTH", "1")
+	m := newTestManager(t, false, nil, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	snap, err := m.Create(ctx, "fake", t.TempDir(), false, "")
+	if err != nil {
+		t.Fatalf("Create with auth-required provider failed: %v", err)
+	}
+	if snap.SessionID != "sess-1" {
+		t.Fatalf("SessionID = %q, want sess-1", snap.SessionID)
+	}
+}
+
+func TestResolveCommandFindsLocalBin(t *testing.T) {
+	home := t.TempDir()
+	localBin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(localBin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cand := filepath.Join(localBin, "fake-acp-cli")
+	if err := os.WriteFile(cand, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", filepath.Join(home, "empty-path"))
+	if got := resolveCommand("fake-acp-cli"); got != cand {
+		t.Fatalf("resolveCommand = %q, want %q", got, cand)
 	}
 }

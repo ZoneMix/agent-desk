@@ -47,6 +47,8 @@ func (s *Server) projectRoutes() map[string]func(*http.Request, projectRequest) 
 		"GET /api/projects":                func(*http.Request, projectRequest) (any, error) { return s.projectList(), nil },
 		"POST /api/projects/new":           s.newProject,
 		"POST /api/projects/start":         s.startProject,
+		"POST /api/projects/trust":         s.trustProject,
+		"POST /api/projects/cancel-start":  s.cancelStartProject,
 		"POST /api/threads/new":            s.newThread,
 		"POST /api/threads/resolve":        s.resolveThread,
 		"POST /api/threads/stop":           s.stopThread,
@@ -85,6 +87,27 @@ func (s *Server) newProject(_ *http.Request, q projectRequest) (any, error) {
 
 func (s *Server) startProject(_ *http.Request, q projectRequest) (any, error) {
 	if err := s.engine.StartOrchestrator(q.Project); err != nil {
+		return nil, fail(http.StatusConflict, err.Error())
+	}
+	return map[string]bool{"ok": true}, nil
+}
+
+func (s *Server) trustProject(r *http.Request, q projectRequest) (any, error) {
+	if s.bearer(r) {
+		return nil, fail(http.StatusForbidden, "folder trust is confirmed only from the Agent Desk app")
+	}
+	logAction(r, "trusted project folder", "project:"+q.Project, "")
+	if err := s.engine.TrustOrchestrator(r.Context(), q.Project); err != nil {
+		return nil, fail(http.StatusConflict, err.Error())
+	}
+	return map[string]bool{"ok": true}, nil
+}
+
+func (s *Server) cancelStartProject(r *http.Request, q projectRequest) (any, error) {
+	if s.bearer(r) {
+		return nil, fail(http.StatusForbidden, "cancelling a start is only from the Agent Desk app")
+	}
+	if err := s.engine.CancelOrchestratorStart(q.Project); err != nil {
 		return nil, fail(http.StatusConflict, err.Error())
 	}
 	return map[string]bool{"ok": true}, nil

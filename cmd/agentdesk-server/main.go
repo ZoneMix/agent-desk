@@ -18,7 +18,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -141,7 +143,37 @@ func url() error {
 	return nil
 }
 
+// ensureUserPath adds standard user tool directories to PATH when the engine
+// is started from a macOS GUI app (whose LaunchServices PATH omits ~/.local/bin
+// and Homebrew).
+func ensureUserPath() {
+	parts := filepath.SplitList(os.Getenv("PATH"))
+	var extra []string
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		extra = append(extra,
+			filepath.Join(home, ".local", "bin"),
+			filepath.Join(home, ".grok", "bin"),
+			filepath.Join(home, ".claude", "bin"),
+		)
+	}
+	extra = append(extra, "/opt/homebrew/bin", "/usr/local/bin")
+	added := false
+	for _, dir := range extra {
+		if slices.Contains(parts, dir) {
+			continue
+		}
+		if st, err := os.Stat(dir); err == nil && st.IsDir() {
+			parts = append(parts, dir)
+			added = true
+		}
+	}
+	if added {
+		_ = os.Setenv("PATH", strings.Join(parts, string(os.PathListSeparator)))
+	}
+}
+
 func main() {
+	ensureUserPath()
 	cmd := "serve"
 	if len(os.Args) > 1 {
 		cmd = os.Args[1]

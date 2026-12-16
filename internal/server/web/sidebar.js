@@ -122,7 +122,7 @@ function chatRow(c, ctx) {
 function projectNeeds(p, chats) {
   const out = [];
   const orch = p.orchestrator ? chats.find((c) => c.key === p.orchestrator) : null;
-  if (orch?.prompt || orch?.state === 'blocked') out.push({ p, chat: orch, thread: null });
+  if (orch?.prompt || orch?.state === 'blocked' || p.orchestratorState === 'needs_trust') out.push({ p, chat: orch, thread: null });
   for (const t of p.threads ?? []) {
     if (needsYou(t)) out.push({ p, chat: t.key ? chats.find((c) => c.key === t.key) : null, thread: t });
   }
@@ -131,7 +131,9 @@ function projectNeeds(p, chats) {
 
 function needsRow({ p, chat, thread }, ctx) {
   const selected = ctx.selectedProject === p.id && (thread ? ctx.selectedThread === thread.id : !ctx.selectedThread);
-  const line = thread?.state === 'failed' ? 'Could not start' : chat?.prompt?.question || 'Waiting for your answer';
+  let line = chat?.prompt?.question || 'Waiting for your answer';
+  if (thread?.state === 'failed') line = 'Could not start';
+  else if (!thread && p.orchestratorState === 'needs_trust') line = 'Trust folder to start';
   return rowShell({
     cls: `proj needs${selected ? ' selected' : ''}`, title: `${p.name}: ${thread ? thread.title : 'orchestrator'}`,
     onOpen: () => (thread ? ctx.openThread(p.id, thread.id) : ctx.openProject(p.id)),
@@ -149,6 +151,8 @@ function projectLine(p) {
     c.working && `${c.working} working`,
     c.waiting && `${c.waiting} waiting`,
   ].filter(Boolean);
+  if (p.orchestratorState === 'needs_trust') return 'Trust folder to start';
+  if (p.orchestratorState === 'starting') return 'Starting orchestrator';
   if (bits.length) return bits.join(', ');
   if (p.orchestratorState === 'stopped') return 'Orchestrator stopped';
   const open = p.threads.length - c.resolved;
@@ -157,12 +161,13 @@ function projectLine(p) {
 
 function projectRow(p, ctx) {
   const need = projectNeeds(p, ctx.chats).length;
-  const busy = p.orchestratorState === 'working' || p.threads.some(isBusy);
+  const busy = p.orchestratorState === 'working' || p.orchestratorState === 'starting' || p.threads.some(isBusy);
   const last = p.threads.map((t) => t.lastActivity).filter(Boolean).sort().pop();
+  const canStart = !p.orchestrator && p.orchestratorState !== 'starting' && p.orchestratorState !== 'needs_trust';
   const items = [
     { label: 'Open', value: 'open' },
     { label: 'New thread', value: 'thread' },
-    ...(p.orchestrator ? [] : [{ label: 'Start orchestrator', value: 'start' }]),
+    ...(canStart ? [{ label: 'Start orchestrator', value: 'start' }] : []),
     { divider: true },
     { label: 'Project settings', value: 'settings' },
     { label: 'Memory', detail: 'Instructions and notes', value: 'memory' },

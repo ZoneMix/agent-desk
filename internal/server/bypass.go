@@ -105,37 +105,45 @@ func (e *Engine) bypassPlan(a agents.Agent) (restartPlan, error) {
 	defer e.mu.Unlock()
 	if m, ok := e.membershipsLocked()["agent:"+a.BlockID]; ok {
 		p := e.projectLocked(m[0])
+		fresh := len(resume) == 0
 		if m[2] == "orchestrator" {
 			plan.window = "orchestrator"
 			plan.argv = withBypass(append(orchestratorArgv(p), resume...))
-			plan.record = func(block string) { e.recordOrchestrator(p.ID, block) }
+			plan.record = func(block string) { e.recordOrchestrator(p.ID, block, fresh) }
 			return plan, nil
 		}
 		t := p.Thread(m[1])
 		plan.window = threadWindow(t)
 		plan.argv = withBypass(append(threadArgv(p, t), resume...))
-		plan.record = func(block string) { e.recordThread(p.ID, t.ID, block) }
+		plan.record = func(block string) { e.recordThread(p.ID, t.ID, block, fresh) }
 		return plan, nil
 	}
 	plan.argv = withBypass(append([]string{a.Agent}, resume...))
 	return plan, nil
 }
 
-func (e *Engine) recordOrchestrator(projectID, block string) {
+func (e *Engine) recordOrchestrator(projectID, block string, fresh bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if p := e.projectLocked(projectID); p != nil {
 		p.Orchestrator.BlockID, p.OrchestratorBypass = block, true
+		if fresh {
+			p.Orchestrator.AgentSessionID = ""
+		}
+		delete(e.orchLaunches, projectID)
 		e.saveProjectsLocked()
 	}
 }
 
-func (e *Engine) recordThread(projectID, threadID, block string) {
+func (e *Engine) recordThread(projectID, threadID, block string, fresh bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if p := e.projectLocked(projectID); p != nil {
 		if t := p.Thread(threadID); t != nil {
 			t.Ref.BlockID, t.Bypass = block, true
+			if fresh {
+				t.Ref.AgentSessionID = ""
+			}
 			e.saveProjectsLocked()
 		}
 	}

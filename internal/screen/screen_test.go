@@ -144,3 +144,47 @@ func TestParseAgyFooter(t *testing.T) {
 		}
 	}
 }
+
+func TestParseTrustPrompt(t *testing.T) {
+	claude21348 := strings.Join([]string{
+		"────────────────────────────────────────",
+		" Accessing workspace:",
+		"",
+		" /home/user/project",
+		"",
+		" Quick safety check: Is this a project you created or one you trust?",
+		"",
+		" ❯ No, exit",
+		"   Yes, I trust this folder",
+		"",
+		" enter to confirm",
+	}, "\n")
+	tp := ParseTrustPrompt(claude21348)
+	if tp == nil {
+		t.Fatal("expected trust prompt to match Claude 2.1.348 screen")
+	}
+	if tp.Folder != "/home/user/project" || tp.TrustIdx != 1 || tp.SelectedIdx != 0 {
+		t.Fatalf("unexpected trust prompt parse: %+v", tp)
+	}
+	if want := []string{"\x1b[B", "\r"}; !reflect.DeepEqual(tp.ConfirmKeys(), want) {
+		t.Fatalf("ConfirmKeys = %q, want %q", tp.ConfirmKeys(), want)
+	}
+
+	alreadySelected := strings.Join([]string{
+		"Do you trust the files in this folder?",
+		" ❯ 1. Yes, I trust this folder",
+		"   2. No, exit",
+	}, "\n")
+	tp2 := ParseTrustPrompt(alreadySelected)
+	if tp2 == nil || tp2.TrustIdx != 0 || tp2.SelectedIdx != 0 {
+		t.Fatalf("unexpected numbered trust prompt parse: %+v", tp2)
+	}
+	if want := []string{"\r"}; !reflect.DeepEqual(tp2.ConfirmKeys(), want) {
+		t.Fatalf("ConfirmKeys = %q, want %q", tp2.ConfirmKeys(), want)
+	}
+
+	proseOnly := "You can click Yes, I trust this folder or No, exit in the terminal."
+	if got := ParseTrustPrompt(proseOnly); got != nil {
+		t.Fatalf("prose should not parse as trust prompt, got %+v", got)
+	}
+}
