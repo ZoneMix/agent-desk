@@ -486,6 +486,7 @@ func TestACPAnswerCancelQueueAndTodos(t *testing.T) {
 	}
 	waitForACPMessage(t, env, key, "echo:queued follow-up")
 	waitACPState(t, env, key, "done")
+	waitQueueFree(t, env, key)
 
 	// Cancel via /api/key escape.
 	if status, body := env.call("POST", "/api/send", cookieCred, map[string]any{"key": key, "text": "slow_cancel"}); status != http.StatusOK {
@@ -499,6 +500,24 @@ func TestACPAnswerCancelQueueAndTodos(t *testing.T) {
 	waitACPState(t, env, key, "done")
 
 	assertACPTodos(t, env, key, dir)
+}
+
+// The agent can answer a queued message before the queue confirms its pickup,
+// and a direct send is refused until then.
+func waitQueueFree(t *testing.T, env *testEnv, key string) {
+	t.Helper()
+	o := env.eng.queue
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		o.mu.Lock()
+		free := !o.lines[key].holds() && len(o.state.Chats[key]) == 0
+		o.mu.Unlock()
+		if free {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for the queue of %s to free up", key)
 }
 
 func waitForACPMessage(t *testing.T, env *testEnv, key, want string) {
