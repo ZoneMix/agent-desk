@@ -219,6 +219,11 @@ func (m *Manager) resumeRecord(ctx context.Context, rec SessionRecord) (*Session
 	snap := sess.attachSession(rec.Key, res)
 
 	m.mu.Lock()
+	if m.records[rec.Key].State == "stopped" { // stopped while it was starting
+		m.mu.Unlock()
+		_ = sess.Close()
+		return nil, ErrNotFound
+	}
 	m.sessions[rec.Key] = sess
 	createdAt := firstNonEmpty(rec.CreatedAt, sess.createdAt.UTC().Format(time.RFC3339))
 	m.records[rec.Key] = recordFromSnapshot(snap, createdAt)
@@ -484,6 +489,11 @@ func (m *Manager) Stop(key string) error {
 	if live {
 		delete(m.sessions, key)
 	}
+	// Stopped from here on: closing takes a moment, and a queued message or a
+	// resume already under way must not start it again meanwhile.
+	stopping := rec
+	stopping.State = "stopped"
+	m.records[key] = stopping
 	m.mu.Unlock()
 
 	var err error
