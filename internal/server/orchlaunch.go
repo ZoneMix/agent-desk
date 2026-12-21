@@ -131,6 +131,22 @@ func (e *Engine) pendingBlockGone(sessionID, blockID string, captureErr error) b
 	return !e.termAlive(ctx, agents.Agent{SessionID: sessionID, BlockID: blockID})
 }
 
+// openBlockSession returns the ID of the Rex session labeled label that still
+// has blockID open, or "" when there is none.
+func (e *Engine) openBlockSession(label, blockID string) string {
+	if blockID == "" {
+		return ""
+	}
+	sessionID := agents.FindSessionID(label)
+	if sessionID == "" {
+		return ""
+	}
+	if _, err := e.capturePendingBlock(sessionID, blockID); err != nil && e.pendingBlockGone(sessionID, blockID, err) {
+		return ""
+	}
+	return sessionID
+}
+
 func (e *Engine) finishOrchLaunchError(projectID, blockID, msg string) {
 	e.mu.Lock()
 	if l := e.orchLaunches[projectID]; l != nil && l.blockID == blockID && !l.done {

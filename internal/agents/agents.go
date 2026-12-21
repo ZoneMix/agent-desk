@@ -197,10 +197,10 @@ func withSessionSettings(argv []string) []string {
 	return append([]string{"claude", "--settings", ClaudeSettings}, argv[1:]...)
 }
 
-// findSessionID returns the Rex session_id of an existing session labeled
+// FindSessionID returns the Rex session_id of an existing session labeled
 // session (case-insensitive), or "" when none exists or rex list fails.
 // Resolving by session_id avoids ambiguity when duplicate labels exist.
-func findSessionID(session string) string {
+func FindSessionID(session string) string {
 	out, err := run(RexBin(), []string{"list", "--json"}, "")
 	if err != nil {
 		return ""
@@ -227,7 +227,7 @@ func findSessionID(session string) string {
 // argv is built by the caller from validated values only.
 func LaunchBlock(session, window, dir string, argv []string) (string, string, error) {
 	argv = withSessionSettings(argv)
-	sid := findSessionID(session)
+	sid := FindSessionID(session)
 	var args []string
 	if sid != "" {
 		args = append([]string{"run", "-s", sid, "--json", "--focus=false", "--label", window, "--cwd", dir, "--"}, argv...)

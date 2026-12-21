@@ -153,6 +153,10 @@ func (e *Engine) StartOrchestrator(id string) error {
 		e.mu.Unlock()
 		return nil
 	}
+	pending := "" // the pane of a start this engine does not know about
+	if e.orchLaunches[id] == nil {
+		pending = p.Orchestrator.BlockID
+	}
 	e.startingOrch[id] = true
 	delete(e.orchLaunches, id)
 	argv := orchestratorArgv(p)
@@ -171,7 +175,11 @@ func (e *Engine) StartOrchestrator(id string) error {
 		delete(e.startingOrch, id)
 		e.mu.Unlock()
 	}()
-	sid, block, err := agents.LaunchBlock(name, "orchestrator", dir, argv)
+	var err error
+	sid, block := e.openBlockSession(name, pending), pending
+	if sid == "" {
+		sid, block, err = agents.LaunchBlock(name, "orchestrator", dir, argv)
+	}
 	if err != nil {
 		e.mu.Lock()
 		e.orchLaunches[id] = &orchLaunch{done: true, err: err.Error()}
