@@ -77,12 +77,13 @@ function rowFor(f) {
   if (f.status === 'applied') actions.push(btn('Undo', () => act('/api/fixes/rollback', UNDOING)));
   if (['ready', 'manual', 'applied'].includes(f.status)) actions.push(btn('Show changes', showChanges));
   if (['ready', 'manual', 'stale'].includes(f.status)) actions.push(btn('Dismiss', () => act('/api/fixes/dismiss', 'Dismissed.')));
-  row.append(
+  row.append(...[
     h('div', { class: 'fix-top' }, h('span', { class: 'fix-title' }, f.title || 'A fix'), STATUS[f.status] ? h('span', { class: `fix-status s-${f.status}` }, STATUS[f.status]) : null),
     f.summary ? h('div', { class: 'prose fix-summary' }, markdown(f.summary)) : null,
     f.files?.length ? h('p', { class: 'fix-files' }, f.files.join('  ')) : null,
     actions.length ? h('div', { class: 'fix-actions' }, actions) : null,
-    changes);
+    changes,
+  ].filter(Boolean));
   return row;
 }
 

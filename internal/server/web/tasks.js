@@ -58,7 +58,7 @@ export function createTasksView({ key }) {
       body.replaceChildren(...(list.length ? [
         live.length ? h('h3', { class: 'tk-head' }, `Running (${live.length})`) : null, ...live.map(rowFor),
         past.length ? h('h3', { class: 'tk-head' }, 'Finished') : null, ...past.map(rowFor),
-      ] : [muted('No background tasks. When this chat runs a command or a watcher in the background, it shows here. Background helpers are under Helpers.')]));
+      ].filter(Boolean) : [muted('No background tasks. When this chat runs a command or a watcher in the background, it shows here. Background helpers are under Helpers.')]));
     } catch (err) {
       body.replaceChildren(muted(err.status === 404 ? 'This engine does not list background tasks yet.' : err.message));
     }
