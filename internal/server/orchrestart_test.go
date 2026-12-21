@@ -68,6 +68,13 @@ func TestStartAfterARestartReusesTheWaitingPane(t *testing.T) {
 					t.Fatalf("state = %v, want needs_trust so the question can be answered here", state())
 				}
 			}
+
+			// A pane that never connects is given up on: the next Start opens a new one.
+			env.eng.finishOrchLaunchError(p.ID, "block:b1", "The orchestrator did not connect in time.")
+			start()
+			if n := strings.Count(env.calls(), "rex run "); n != c.panes+1 {
+				t.Errorf("panes opened after a failed start = %d, want %d", n, c.panes+1)
+			}
 		})
 	}
 }
