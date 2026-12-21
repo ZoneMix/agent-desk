@@ -110,6 +110,9 @@ func (e *Engine) reopenThread(projectID, threadID string) error {
 		argv = append(argv, "--resume", t.Ref.AgentSessionID)
 	} else {
 		t.Ref.AgentSessionID = ""
+		if t.Prompt != "" { // empty for a chat moved into the project
+			t.Delivered, t.Ran = false, false // the new agent has not seen the task
+		}
 		e.saveProjectsLocked()
 	}
 	name, dir := p.Session(), t.WorkDir(p)
