@@ -8,7 +8,10 @@ import (
 	"agentdesk/internal/worktree"
 )
 
-const worktreeAppOnly = "git worktree actions are allowed only from the Agent Desk app"
+const (
+	worktreeAppOnly = "git worktree actions are allowed only from the Agent Desk app"
+	worktreeBusy    = "an agent is still working in this worktree; stop it, or try again when it is free"
+)
 
 func (e *Engine) projectDir(id string) (string, bool) {
 	e.mu.Lock()
@@ -107,6 +110,28 @@ func (s *Server) worktreeDir(key string) (string, error) {
 	return dir, nil
 }
 
+// workingIn reports whether any agent is in the middle of a turn in dir.
+func (e *Engine) workingIn(dir string) bool {
+	busy := func(cwd, state string) bool {
+		return (state == "working" || state == "blocked") && (cwd == dir || strings.HasPrefix(cwd, dir+"/"))
+	}
+	if m := e.acpManager(); m != nil {
+		for _, snap := range m.List() {
+			if busy(snap.Cwd, snap.State) {
+				return true
+			}
+		}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, a := range e.agents {
+		if busy(a.Cwd, a.State) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) worktreeCommit(r *http.Request, q request) (any, error) {
 	if s.bearer(r) {
 		return nil, fail(http.StatusForbidden, worktreeAppOnly)
@@ -130,6 +155,9 @@ func (s *Server) worktreeMerge(r *http.Request, q request) (any, error) {
 	dir, err := s.worktreeDir(q.Key)
 	if err != nil {
 		return nil, err
+	}
+	if q.Remove && s.engine.workingIn(dir) {
+		return nil, fail(http.StatusConflict, worktreeBusy)
 	}
 	res, err := worktree.Merge(dir, q.Target, q.Remove)
 	if err != nil {
@@ -162,6 +190,9 @@ func (s *Server) worktreeRemove(r *http.Request, q request) (any, error) {
 	dir, err := s.worktreeDir(q.Key)
 	if err != nil {
 		return nil, err
+	}
+	if s.engine.workingIn(dir) {
+		return nil, fail(http.StatusConflict, worktreeBusy)
 	}
 	if err := worktree.SafeRemove(dir, q.Force); err != nil {
 		if errors.Is(err, worktree.ErrDirtyWorktree) {
