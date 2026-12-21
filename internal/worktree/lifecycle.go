@@ -94,9 +94,10 @@ func Commit(dir, message string) (CommitResult, error) {
 
 // Merge merges a clean linked worktree branch into targetBranch in its parent
 // repository using --no-ff. Conflicts abort automatically so the main repository
-// is never left half-merged. When removeAfter is true, the worktree and merged
-// branch are cleaned up after the merge succeeds.
-func Merge(wtPath, targetBranch string, removeAfter bool) (MergeResult, error) {
+// is never left half-merged, and it ends on the branch it started on. When
+// removeAfter is true, the worktree and merged branch are cleaned up after the
+// merge succeeds.
+func Merge(wtPath, targetBranch string, removeAfter bool) (_ MergeResult, err error) {
 	target, parentRepo, err := validateManagedWorktree(wtPath)
 	if err != nil {
 		return MergeResult{}, err
@@ -133,15 +134,24 @@ func Merge(wtPath, targetBranch string, removeAfter bool) (MergeResult, error) {
 	}
 
 	if cur := currentBranch(parentRepo); cur != dest {
+		back := cur
+		if cur == "HEAD" { // detached: go back to the commit
+			if back, err = gitLine(parentRepo, "rev-parse", "HEAD"); err != nil {
+				return MergeResult{}, fmt.Errorf("read current commit: %w", err)
+			}
+		}
+		defer func() {
+			if _, backErr := gitOut(parentRepo, "checkout", back); backErr != nil && currentBranch(parentRepo) != cur {
+				err = errors.Join(err, fmt.Errorf("the main repository is still on %s: %w", dest, backErr))
+			}
+		}()
 		if _, err := gitOut(parentRepo, "checkout", dest); err != nil {
 			return MergeResult{}, fmt.Errorf("checkout %s: %w", dest, err)
 		}
 	}
 
-	mergeMsg := fmt.Sprintf("Merge %s into %s", branch, dest)
-	if _, err := gitOut(parentRepo, "merge", "--no-ff", "-m", mergeMsg, branch); err != nil {
-		_, _ = gitOut(parentRepo, "merge", "--abort")
-		return MergeResult{}, fmt.Errorf("merge conflict merging %s into %s (aborted cleanly): %w", branch, dest, err)
+	if err := mergeOrAbort(parentRepo, branch, dest); err != nil {
+		return MergeResult{}, err
 	}
 	sha, err := gitLine(parentRepo, "rev-parse", "HEAD")
 	if err != nil {
@@ -162,6 +172,20 @@ func Merge(wtPath, targetBranch string, removeAfter bool) (MergeResult, error) {
 		SHA:          sha,
 		Removed:      removed,
 	}, nil
+}
+
+// mergeOrAbort merges branch into dest, the branch repo is on.
+func mergeOrAbort(repo, branch, dest string) error {
+	_, err := gitOut(repo, "merge", "--no-ff", "-m", fmt.Sprintf("Merge %s into %s", branch, dest), branch)
+	if err == nil {
+		return nil
+	}
+	unmerged, _ := gitLine(repo, "ls-files", "--unmerged") // read before the abort clears it; on error the merge's own error says enough
+	_, _ = gitOut(repo, "merge", "--abort")                // fails when the merge never began
+	if unmerged != "" {
+		return fmt.Errorf("merge conflict merging %s into %s (aborted cleanly): %w", branch, dest, err)
+	}
+	return fmt.Errorf("could not merge %s into %s: %w", branch, dest, err)
 }
 
 // OpenPR pushes the current worktree branch to origin and opens a pull request via gh.
