@@ -21,7 +21,7 @@ Run `sh scripts/check.sh` before committing. It runs:
 - `go vet ./...`
 - `go test -race -timeout 30s ./...`
 - `go build ./...`
-- `node --test internal/server/webtest/`
+- `node --test internal/server/webtest/*.test.*`
 - `swiftc -typecheck` on `mac/*.swift` (macOS)
 - Mechanical checks (open-source path leaks, `innerHTML` in web JS)
 

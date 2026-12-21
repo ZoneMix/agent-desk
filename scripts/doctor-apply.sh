@@ -61,7 +61,7 @@ apply)
     status failed "the patch failed to apply"
     exit 1
   fi
-  if ! (go vet ./... && go test ./... && go build ./... && node --test internal/server/webtest/); then
+  if ! (go vet ./... && go test ./... && go build ./... && node --test internal/server/webtest/*.test.*); then
     restore
     status failed "the checks failed after applying, so it was undone"
     exit 1

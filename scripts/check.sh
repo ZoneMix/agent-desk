@@ -16,7 +16,7 @@ echo "==> go build"
 go build ./...
 
 echo "==> web tests"
-node --test internal/server/webtest/
+node --test internal/server/webtest/*.test.*
 
 if [ "$(uname -s)" = "Darwin" ] && command -v swift >/dev/null 2>&1; then
   echo "==> swift build (mac)"
