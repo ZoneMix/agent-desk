@@ -95,6 +95,7 @@ type Session struct {
 	hasUsage                bool
 	pendingPerm             *pendingPermission
 	turnActive, closed      bool
+	stopped                 bool // the person closed it (Close), so nothing else sets its state
 }
 
 func newSession(agent, cwd string, bypass bool, worktreeBranch string, onChange func(string), onExit func(string, error)) *Session {
@@ -350,7 +351,7 @@ func (s *Session) Send(text string) error {
 	if err != nil {
 		s.mu.Lock()
 		s.turnActive = false
-		if !s.closed {
+		if !s.stopped {
 			s.state, s.lastErr = "error", err.Error()
 		}
 		s.mu.Unlock()
@@ -374,8 +375,7 @@ func (s *Session) awaitTurn(client *Client, id int64, ch chan rpcOutcome) {
 	s.lastActivity = time.Now().UTC()
 	s.cancelPendingPermLocked()
 	switch {
-	case s.closed:
-		s.state = "stopped"
+	case s.stopped:
 	case err != nil:
 		s.state, s.lastErr = "error", err.Error()
 	default:
@@ -499,7 +499,7 @@ func (s *Session) Close() error {
 		s.mu.Unlock()
 		return nil
 	}
-	s.closed, s.state = true, "stopped"
+	s.closed, s.stopped, s.state = true, true, "stopped"
 	s.cancelPendingPermLocked()
 	client := s.client
 	s.mu.Unlock()
@@ -733,14 +733,18 @@ func (s *Session) handleRequest(ctx context.Context, method string, raw json.Raw
 func (s *Session) handleExit(err error) {
 	s.mu.Lock()
 	wasClosed := s.closed
-	s.closed, s.turnActive = true, false
+	s.closed = true
 	s.cancelPendingPermLocked()
-	if !wasClosed {
-		if err != nil {
-			s.state, s.lastErr = "error", err.Error()
-		} else {
-			s.state = "stopped"
-		}
+	// "stopped" is only for a person stopping it (Close): a stopped chat is
+	// never resumed, and one whose process ended by itself must be. A turn
+	// still running is settled by awaitTurn, which knows whether its answer
+	// arrived before the process ended.
+	switch {
+	case wasClosed || s.turnActive:
+	case err != nil && s.state != "done":
+		s.state, s.lastErr = "error", err.Error()
+	case s.state != "error" && s.state != "done":
+		s.state = "idle"
 	}
 	key := s.key
 	s.mu.Unlock()
