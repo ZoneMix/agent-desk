@@ -329,6 +329,9 @@ func initGitRepo(t *testing.T, dir string) {
 		}
 	}
 	runGit("init", "-b", "main")
+	// The server commits in this repo without the env above, and CI has no global identity.
+	runGit("config", "user.name", "Tester")
+	runGit("config", "user.email", "test@example.com")
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("hello\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
