@@ -88,7 +88,7 @@ func (e *Engine) stepOrchLaunch(projectID, sessionID, blockID, dir string, start
 		e.publish()
 		return false
 	}
-	if !l.needsTrust && time.Since(started) >= startGrace {
+	if !l.needsTrust && time.Since(l.startedAt) >= startGrace {
 		l.done = true
 		l.err = firstNonEmpty(*lastErrLine, "The orchestrator did not connect in time. Check Rex for details.")
 		e.mu.Unlock()
